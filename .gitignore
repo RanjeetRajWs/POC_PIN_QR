@@ -1,0 +1,16 @@
+node_modules
+.next
+out
+*.log
+.DS_Store
+
+# Env — keep .env.example committed, ignore real local values
+.env
+.env.local
+.env*.local
+
+# Local POC data (uploaded drawings + sqlite db)
+/data/*.db
+/data/*.db-*
+/data/uploads/*
+!/data/uploads/.gitkeep

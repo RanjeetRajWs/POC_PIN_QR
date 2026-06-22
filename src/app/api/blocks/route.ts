@@ -1,0 +1,28 @@
+import { NextRequest } from "next/server";
+import { createBlock, listBlocks, getSite } from "@/lib/repo";
+import { json, error } from "@/lib/http";
+
+export const runtime = "nodejs";
+
+export async function GET(req: NextRequest) {
+  const siteId = req.nextUrl.searchParams.get("siteId");
+  if (!siteId) return error("siteId query param required");
+  return json(listBlocks(siteId));
+}
+
+// Create a block (building) under a site. Drawing + extracted tree are attached
+// in a follow-up call to /api/blocks/[blockId]/tree.
+export async function POST(req: NextRequest) {
+  const body = await req.json().catch(() => null);
+  if (!body || typeof body.site_id !== "string" || !getSite(body.site_id)) {
+    return error("Valid site_id required");
+  }
+  if (typeof body.name !== "string" || !body.name.trim()) return error("Block name required");
+  const block = createBlock({
+    site_id: body.site_id,
+    name: body.name.trim(),
+    label: typeof body.label === "string" ? body.label : undefined,
+    drawing_id: typeof body.drawing_id === "string" ? body.drawing_id : null,
+  });
+  return json(block, 201);
+}

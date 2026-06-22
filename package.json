@@ -1,0 +1,35 @@
+{
+  "name": "spatial-qr-wayfinding",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Spatial QR & Wayfinding Platform — Phase 0 MVP (POC)",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint"
+  },
+  "dependencies": {
+    "@types/leaflet": "^1.9.21",
+    "better-sqlite3": "^11.8.1",
+    "konva": "^9.3.16",
+    "leaflet": "^1.9.4",
+    "next": "14.2.21",
+    "pdfjs-dist": "4.4.168",
+    "qrcode": "^1.5.4",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-konva": "^18.2.10",
+    "react-leaflet": "^4.2.1"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.12",
+    "@types/node": "^20.17.10",
+    "@types/qrcode": "^1.5.5",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "eslint": "^8.57.1",
+    "eslint-config-next": "14.2.21",
+    "typescript": "^5.7.2"
+  }
+}
