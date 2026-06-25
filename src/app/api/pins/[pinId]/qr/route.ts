@@ -11,7 +11,7 @@ export const runtime = "nodejs";
  * admin can download/print a label without a second round-trip.
  */
 export async function POST(req: NextRequest, { params }: { params: { pinId: string } }) {
-  const pin = getPinWithQr(params.pinId);
+  const pin = await getPinWithQr(params.pinId);
   if (!pin) return error("Pin not found", 404);
   if (!pinIsComplete(pin)) {
     return error(
@@ -19,7 +19,7 @@ export async function POST(req: NextRequest, { params }: { params: { pinId: stri
       422
     );
   }
-  const qr = mintQr(params.pinId, originOf(req));
+  const qr = await mintQr(params.pinId, originOf(req));
   const target = qr.target_url!;
   const [pngDataUrl, svg] = await Promise.all([
     QRCode.toDataURL(target, { width: 512, margin: 2, errorCorrectionLevel: "M" }),

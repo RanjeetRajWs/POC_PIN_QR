@@ -5,7 +5,7 @@ import { json, error } from "@/lib/http";
 export const runtime = "nodejs";
 
 export async function GET() {
-  return json(listSites());
+  return json(await listSites());
 }
 
 export async function POST(req: NextRequest) {
@@ -13,7 +13,7 @@ export async function POST(req: NextRequest) {
   if (!body || typeof body.site_name !== "string" || !body.site_name.trim()) {
     return error("site_name is required");
   }
-  const site = createSite({
+  const site = await createSite({
     site_name: body.site_name.trim(),
     address: body.address ?? null,
     lat: body.lat === undefined || body.lat === null || body.lat === "" ? null : Number(body.lat),

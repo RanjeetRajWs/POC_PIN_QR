@@ -6,7 +6,7 @@ export const runtime = "nodejs";
 
 // Full Site → Block → Floor → Flat → Room tree for the Select / Generate steps.
 export async function GET(_req: NextRequest, { params }: { params: { siteId: string } }) {
-  const tree = getProjectTree(params.siteId);
+  const tree = await getProjectTree(params.siteId);
   if (!tree) return error("Project not found", 404);
   return json(tree);
 }

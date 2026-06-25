@@ -12,7 +12,7 @@ export async function GET(req: NextRequest) {
   const siteId = req.nextUrl.searchParams.get("siteId");
   if (!siteId) return error("siteId query param required");
   // Re-render each stored barcode's QR PNG so the site page can display them.
-  const rows = listBarcodes(siteId);
+  const rows = await listBarcodes(siteId);
   const barcodes = await Promise.all(
     rows.map(async (b) => ({
       ...b,
@@ -39,7 +39,7 @@ export async function POST(req: NextRequest) {
   for (const n of nodes) {
     if (!TYPES.includes(n.type) || typeof n.id !== "string") continue;
     try {
-      const bc = mintBarcode(n.type, n.id, origin);
+      const bc = await mintBarcode(n.type, n.id, origin);
       const pngDataUrl = await QRCode.toDataURL(bc.target_url!, {
         width: 320,
         margin: 2,

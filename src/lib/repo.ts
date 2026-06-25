@@ -1,4 +1,4 @@
-import { db, id, now, token } from "./db";
+import { q, getClient, id, now, token } from "./db";
 import { deleteUpload } from "./storage";
 import type {
   Site,
@@ -28,27 +28,27 @@ import type {
 } from "./types";
 
 // ---------------------------------------------------------------------------
-// Data-access functions. Thin, typed wrappers over the SQLite statements so
-// API routes stay declarative.
+// Data-access functions. Thin, typed wrappers over the libSQL statements so
+// API routes stay declarative. All functions are async (libSQL is async).
 // ---------------------------------------------------------------------------
 
 /* ----------------------------- Sites ----------------------------- */
 
-export function listSites(): Site[] {
-  return db.prepare(`SELECT * FROM sites ORDER BY created_at DESC`).all() as Site[];
+export async function listSites(): Promise<Site[]> {
+  return q.all<Site>(`SELECT * FROM sites ORDER BY created_at DESC`);
 }
 
-export function getSite(siteId: string): Site | undefined {
-  return db.prepare(`SELECT * FROM sites WHERE id = ?`).get(siteId) as Site | undefined;
+export async function getSite(siteId: string): Promise<Site | undefined> {
+  return q.get<Site>(`SELECT * FROM sites WHERE id = ?`, [siteId]);
 }
 
-export function createSite(input: {
+export async function createSite(input: {
   site_name: string;
   address?: string | null;
   lat?: number | null;
   lng?: number | null;
   construction_start_date?: string | null;
-}): Site {
+}): Promise<Site> {
   const site: Site = {
     id: id("site"),
     site_name: input.site_name,
@@ -59,19 +59,20 @@ export function createSite(input: {
     created_by: "demo-admin",
     created_at: now(),
   };
-  db.prepare(
+  await q.run(
     `INSERT INTO sites (id, site_name, address, lat, lng, construction_start_date, created_by, created_at)
-     VALUES (@id, @site_name, @address, @lat, @lng, @construction_start_date, @created_by, @created_at)`
-  ).run(site);
+     VALUES (@id, @site_name, @address, @lat, @lng, @construction_start_date, @created_by, @created_at)`,
+    site
+  );
   return site;
 }
 
 /** Update a building's editable details (rename, re-address, move pin, dates). */
-export function updateSite(
+export async function updateSite(
   siteId: string,
   patch: Partial<Pick<Site, "site_name" | "address" | "lat" | "lng" | "construction_start_date">>
-): Site | undefined {
-  const cur = getSite(siteId);
+): Promise<Site | undefined> {
+  const cur = await getSite(siteId);
   if (!cur) return undefined;
   const next: Site = {
     ...cur,
@@ -82,43 +83,47 @@ export function updateSite(
     construction_start_date:
       patch.construction_start_date !== undefined ? patch.construction_start_date : cur.construction_start_date,
   };
-  db.prepare(
+  await q.run(
     `UPDATE sites SET site_name=@site_name, address=@address, lat=@lat, lng=@lng,
-       construction_start_date=@construction_start_date WHERE id=@id`
-  ).run(next);
+       construction_start_date=@construction_start_date WHERE id=@id`,
+    next
+  );
   return next;
 }
 
 /* ----------------------------- Drawings ----------------------------- */
 
-export function listDrawings(siteId: string): (Drawing & { pin_count: number })[] {
-  return db
-    .prepare(
-      `SELECT d.*, (SELECT COUNT(*) FROM pins p WHERE p.drawing_id = d.id) AS pin_count
-       FROM drawings d
-       WHERE d.site_id = ?
-       ORDER BY d.floor_no ASC, d.sort_order ASC, d.page_no ASC`
-    )
-    .all(siteId) as (Drawing & { pin_count: number })[];
+export async function listDrawings(siteId: string): Promise<(Drawing & { pin_count: number })[]> {
+  return q.all<Drawing & { pin_count: number }>(
+    `SELECT d.*, (SELECT COUNT(*) FROM pins p WHERE p.drawing_id = d.id) AS pin_count
+     FROM drawings d
+     WHERE d.site_id = ?
+     ORDER BY d.floor_no ASC, d.sort_order ASC, d.page_no ASC`,
+    [siteId]
+  );
 }
 
-export function getDrawing(drawingId: string): Drawing | undefined {
-  return db.prepare(`SELECT * FROM drawings WHERE id = ?`).get(drawingId) as Drawing | undefined;
+export async function getDrawing(drawingId: string): Promise<Drawing | undefined> {
+  return q.get<Drawing>(`SELECT * FROM drawings WHERE id = ?`, [drawingId]);
 }
 
-function ensureFloor(siteId: string, floorNo: number): string {
-  const existing = db
-    .prepare(`SELECT id FROM floors WHERE site_id = ? AND floor_no = ?`)
-    .get(siteId, floorNo) as { id: string } | undefined;
+async function ensureFloor(siteId: string, floorNo: number): Promise<string> {
+  const existing = await q.get<{ id: string }>(
+    `SELECT id FROM floors WHERE site_id = ? AND floor_no = ?`,
+    [siteId, floorNo]
+  );
   if (existing) return existing.id;
   const floorId = id("floor");
-  db.prepare(
-    `INSERT INTO floors (id, site_id, floor_no, label) VALUES (?, ?, ?, ?)`
-  ).run(floorId, siteId, floorNo, `Floor ${floorNo}`);
+  await q.run(`INSERT INTO floors (id, site_id, floor_no, label) VALUES (?, ?, ?, ?)`, [
+    floorId,
+    siteId,
+    floorNo,
+    `Floor ${floorNo}`,
+  ]);
   return floorId;
 }
 
-export function createDrawing(input: {
+export async function createDrawing(input: {
   site_id: string;
   label: string;
   floor_no: number;
@@ -129,14 +134,15 @@ export function createDrawing(input: {
   floor_span?: number;
   doc_group?: string | null;
   doc_category?: string | null;
-}): Drawing {
+}): Promise<Drawing> {
   // floor_no <= 0 is the "unassigned / document-library" sentinel: such uploads
   // are not tied to a floor (the wizard builds floors separately), so we skip
   // ensureFloor to avoid leaving orphan block_id=NULL floor rows behind.
-  const floorId = input.floor_no > 0 ? ensureFloor(input.site_id, input.floor_no) : null;
-  const maxOrder = db
-    .prepare(`SELECT COALESCE(MAX(sort_order), 0) AS m FROM drawings WHERE site_id = ?`)
-    .get(input.site_id) as { m: number };
+  const floorId = input.floor_no > 0 ? await ensureFloor(input.site_id, input.floor_no) : null;
+  const maxOrder = await q.get<{ m: number }>(
+    `SELECT COALESCE(MAX(sort_order), 0) AS m FROM drawings WHERE site_id = ?`,
+    [input.site_id]
+  );
   const drawing: Drawing = {
     id: id("draw"),
     site_id: input.site_id,
@@ -147,7 +153,7 @@ export function createDrawing(input: {
     file_url: input.file_url,
     page_no: input.page_no ?? 1,
     has_text_layer: input.has_text_layer ? 1 : 0,
-    sort_order: maxOrder.m + 1,
+    sort_order: (maxOrder?.m ?? 0) + 1,
     floor_span: Math.max(1, Math.floor(input.floor_span ?? 1)),
     doc_group: input.doc_group ?? null,
     doc_category: input.doc_category ?? null,
@@ -155,85 +161,81 @@ export function createDrawing(input: {
     expiry_date: null,
     created_at: now(),
   };
-  db.prepare(
+  await q.run(
     `INSERT INTO drawings
        (id, site_id, floor_id, label, floor_no, file_type, file_url, page_no, has_text_layer, sort_order, floor_span, doc_group, doc_category, superseded, expiry_date, created_at)
      VALUES
-       (@id, @site_id, @floor_id, @label, @floor_no, @file_type, @file_url, @page_no, @has_text_layer, @sort_order, @floor_span, @doc_group, @doc_category, @superseded, @expiry_date, @created_at)`
-  ).run(drawing);
+       (@id, @site_id, @floor_id, @label, @floor_no, @file_type, @file_url, @page_no, @has_text_layer, @sort_order, @floor_span, @doc_group, @doc_category, @superseded, @expiry_date, @created_at)`,
+    drawing
+  );
   return drawing;
 }
 
-export function updateDrawing(
+export async function updateDrawing(
   drawingId: string,
   patch: Partial<Pick<Drawing, "label" | "floor_no" | "sort_order" | "floor_span" | "doc_group" | "doc_category" | "superseded" | "expiry_date">>
-): Drawing | undefined {
-  const d = getDrawing(drawingId);
+): Promise<Drawing | undefined> {
+  const d = await getDrawing(drawingId);
   if (!d) return undefined;
   const next = { ...d, ...patch };
   if (patch.floor_span !== undefined) next.floor_span = Math.max(1, Math.floor(patch.floor_span));
   if (patch.floor_no !== undefined && patch.floor_no !== d.floor_no) {
-    next.floor_id = patch.floor_no > 0 ? ensureFloor(d.site_id, patch.floor_no) : null;
+    next.floor_id = patch.floor_no > 0 ? await ensureFloor(d.site_id, patch.floor_no) : null;
   }
-  db.prepare(
+  await q.run(
     `UPDATE drawings SET label=@label, floor_no=@floor_no, floor_id=@floor_id, sort_order=@sort_order, floor_span=@floor_span,
-       doc_group=@doc_group, doc_category=@doc_category, superseded=@superseded, expiry_date=@expiry_date WHERE id=@id`
-  ).run(next);
+       doc_group=@doc_group, doc_category=@doc_category, superseded=@superseded, expiry_date=@expiry_date WHERE id=@id`,
+    next
+  );
   return next;
 }
 
 /**
- * Remove the on-disk upload backing `fileUrl` only if no remaining drawing row
+ * Remove the stored upload backing `fileUrl` only if no remaining drawing row
  * still references it. Multi-page PDFs register one Drawing per page sharing a
- * single file, so we ref-count by file_url before unlinking.
+ * single file, so we ref-count by file_url before deleting.
  */
-function removeFileIfOrphaned(fileUrl: string): void {
-  const refs = db
-    .prepare(`SELECT COUNT(*) AS n FROM drawings WHERE file_url = ?`)
-    .get(fileUrl) as { n: number };
-  if (refs.n === 0) deleteUpload(fileUrl);
+async function removeFileIfOrphaned(fileUrl: string): Promise<void> {
+  const refs = await q.get<{ n: number }>(`SELECT COUNT(*) AS n FROM drawings WHERE file_url = ?`, [fileUrl]);
+  if ((refs?.n ?? 0) === 0) await deleteUpload(fileUrl);
 }
 
-export function deleteDrawing(drawingId: string): void {
-  const d = getDrawing(drawingId);
-  db.prepare(`DELETE FROM drawings WHERE id = ?`).run(drawingId);
-  if (d) removeFileIfOrphaned(d.file_url);
+export async function deleteDrawing(drawingId: string): Promise<void> {
+  const d = await getDrawing(drawingId);
+  await q.run(`DELETE FROM drawings WHERE id = ?`, [drawingId]);
+  if (d) await removeFileIfOrphaned(d.file_url);
 }
 
-export function deleteSite(siteId: string): boolean {
-  // Collect the files before the cascade removes the drawing rows, then unlink
+export async function deleteSite(siteId: string): Promise<boolean> {
+  // Collect the files before the cascade removes the drawing rows, then delete
   // any that are now unreferenced. (FK ON DELETE CASCADE clears blocks/floors/
   // flats/rooms/drawings/pins/qr_codes; uploaded files + the polymorphic
   // `barcodes` rows are not FK-linked, so sweep them explicitly here.)
   const fileUrls = (
-    db.prepare(`SELECT DISTINCT file_url FROM drawings WHERE site_id = ?`).all(siteId) as {
-      file_url: string;
-    }[]
+    await q.all<{ file_url: string }>(`SELECT DISTINCT file_url FROM drawings WHERE site_id = ?`, [siteId])
   ).map((r) => r.file_url);
-  const orphanBarcodes = listBarcodes(siteId);
-  const res = db.prepare(`DELETE FROM sites WHERE id = ?`).run(siteId);
+  const orphanBarcodes = await listBarcodes(siteId);
+  const res = await q.run(`DELETE FROM sites WHERE id = ?`, [siteId]);
   if (res.changes === 0) return false;
-  for (const url of fileUrls) removeFileIfOrphaned(url);
-  for (const b of orphanBarcodes) db.prepare(`DELETE FROM barcodes WHERE id = ?`).run(b.id);
+  for (const url of fileUrls) await removeFileIfOrphaned(url);
+  for (const b of orphanBarcodes) await q.run(`DELETE FROM barcodes WHERE id = ?`, [b.id]);
   return true;
 }
 
 /* ----------------------------- Pins + QR ----------------------------- */
 
-export function listPins(drawingId: string): Pin[] {
-  return db
-    .prepare(`SELECT * FROM pins WHERE drawing_id = ? ORDER BY created_at ASC`)
-    .all(drawingId) as Pin[];
+export async function listPins(drawingId: string): Promise<Pin[]> {
+  return q.all<Pin>(`SELECT * FROM pins WHERE drawing_id = ? ORDER BY created_at ASC`, [drawingId]);
 }
 
-export function getPinWithQr(pinId: string): (Pin & { qr?: QrCode }) | undefined {
-  const pin = db.prepare(`SELECT * FROM pins WHERE id = ?`).get(pinId) as Pin | undefined;
+export async function getPinWithQr(pinId: string): Promise<(Pin & { qr?: QrCode }) | undefined> {
+  const pin = await q.get<Pin>(`SELECT * FROM pins WHERE id = ?`, [pinId]);
   if (!pin) return undefined;
-  const qr = db.prepare(`SELECT * FROM qr_codes WHERE location_id = ?`).get(pinId) as QrCode | undefined;
+  const qr = await q.get<QrCode>(`SELECT * FROM qr_codes WHERE location_id = ?`, [pinId]);
   return { ...pin, qr };
 }
 
-export function createPin(input: { drawing_id: string; x_norm: number; y_norm: number }): Pin {
+export async function createPin(input: { drawing_id: string; x_norm: number; y_norm: number }): Promise<Pin> {
   const pin: Pin = {
     id: id("pin"),
     drawing_id: input.drawing_id,
@@ -247,33 +249,35 @@ export function createPin(input: { drawing_id: string; x_norm: number; y_norm: n
     extra_json: null,
     created_at: now(),
   };
-  db.prepare(
+  await q.run(
     `INSERT INTO pins (id, drawing_id, x_norm, y_norm, site_location, site_name, floor_no, flat_no, room_name, extra_json, created_at)
-     VALUES (@id, @drawing_id, @x_norm, @y_norm, @site_location, @site_name, @floor_no, @flat_no, @room_name, @extra_json, @created_at)`
-  ).run(pin);
+     VALUES (@id, @drawing_id, @x_norm, @y_norm, @site_location, @site_name, @floor_no, @flat_no, @room_name, @extra_json, @created_at)`,
+    pin
+  );
   return pin;
 }
 
 const REQUIRED_FIELDS: (keyof Pin)[] = ["site_location", "site_name", "floor_no", "flat_no", "room_name"];
 
-export function updatePin(
+export async function updatePin(
   pinId: string,
   patch: Partial<Pick<Pin, "x_norm" | "y_norm" | "site_location" | "site_name" | "floor_no" | "flat_no" | "room_name" | "extra_json">>
-): (Pin & { qr?: QrCode }) | undefined {
-  const existing = db.prepare(`SELECT * FROM pins WHERE id = ?`).get(pinId) as Pin | undefined;
+): Promise<(Pin & { qr?: QrCode }) | undefined> {
+  const existing = await q.get<Pin>(`SELECT * FROM pins WHERE id = ?`, [pinId]);
   if (!existing) return undefined;
   const next = { ...existing, ...patch };
-  db.prepare(
+  await q.run(
     `UPDATE pins SET
        x_norm=@x_norm, y_norm=@y_norm, site_location=@site_location, site_name=@site_name,
        floor_no=@floor_no, flat_no=@flat_no, room_name=@room_name, extra_json=@extra_json
-     WHERE id=@id`
-  ).run(next);
+     WHERE id=@id`,
+    next
+  );
   return getPinWithQr(pinId);
 }
 
-export function deletePin(pinId: string): void {
-  db.prepare(`DELETE FROM pins WHERE id = ?`).run(pinId);
+export async function deletePin(pinId: string): Promise<void> {
+  await q.run(`DELETE FROM pins WHERE id = ?`, [pinId]);
 }
 
 export function pinIsComplete(pin: Pin): boolean {
@@ -288,13 +292,13 @@ export function pinIsComplete(pin: Pin): boolean {
  * Mint (or return the existing) QR code for a pin. The public token / target
  * URL are stable across regenerations — only the rendered image changes.
  */
-export function mintQr(pinId: string, origin: string): QrCode {
-  const existing = db.prepare(`SELECT * FROM qr_codes WHERE location_id = ?`).get(pinId) as QrCode | undefined;
+export async function mintQr(pinId: string, origin: string): Promise<QrCode> {
+  const existing = await q.get<QrCode>(`SELECT * FROM qr_codes WHERE location_id = ?`, [pinId]);
   if (existing) {
     // Keep the stored target_url in sync with the current origin (POC convenience).
     const target = `${origin}/v/${existing.public_token}`;
     if (existing.target_url !== target) {
-      db.prepare(`UPDATE qr_codes SET target_url = ? WHERE id = ?`).run(target, existing.id);
+      await q.run(`UPDATE qr_codes SET target_url = ? WHERE id = ?`, [target, existing.id]);
       existing.target_url = target;
     }
     return existing;
@@ -309,23 +313,24 @@ export function mintQr(pinId: string, origin: string): QrCode {
     scan_count: 0,
     created_at: now(),
   };
-  db.prepare(
+  await q.run(
     `INSERT INTO qr_codes (id, location_id, public_token, target_url, status, scan_count, created_at)
-     VALUES (@id, @location_id, @public_token, @target_url, @status, @scan_count, @created_at)`
-  ).run(qr);
+     VALUES (@id, @location_id, @public_token, @target_url, @status, @scan_count, @created_at)`,
+    qr
+  );
   return qr;
 }
 
 /* ----------------------------- Public scan view ----------------------------- */
 
-export function getPublicLocation(publicToken: string): PublicLocation | undefined {
-  const qr = db.prepare(`SELECT * FROM qr_codes WHERE public_token = ?`).get(publicToken) as QrCode | undefined;
+export async function getPublicLocation(publicToken: string): Promise<PublicLocation | undefined> {
+  const qr = await q.get<QrCode>(`SELECT * FROM qr_codes WHERE public_token = ?`, [publicToken]);
   if (!qr || qr.status !== "active") return undefined;
-  const pin = db.prepare(`SELECT * FROM pins WHERE id = ?`).get(qr.location_id) as Pin | undefined;
+  const pin = await q.get<Pin>(`SELECT * FROM pins WHERE id = ?`, [qr.location_id]);
   if (!pin) return undefined;
-  const drawing = db.prepare(`SELECT * FROM drawings WHERE id = ?`).get(pin.drawing_id) as Drawing | undefined;
+  const drawing = await q.get<Drawing>(`SELECT * FROM drawings WHERE id = ?`, [pin.drawing_id]);
   if (!drawing) return undefined;
-  const site = db.prepare(`SELECT * FROM sites WHERE id = ?`).get(drawing.site_id) as Site | undefined;
+  const site = await q.get<Site>(`SELECT * FROM sites WHERE id = ?`, [drawing.site_id]);
   if (!site) return undefined;
 
   return {
@@ -338,27 +343,31 @@ export function getPublicLocation(publicToken: string): PublicLocation | undefin
   };
 }
 
-export function incrementScan(publicToken: string): void {
-  db.prepare(`UPDATE qr_codes SET scan_count = scan_count + 1 WHERE public_token = ?`).run(publicToken);
+export async function incrementScan(publicToken: string): Promise<void> {
+  await q.run(`UPDATE qr_codes SET scan_count = scan_count + 1 WHERE public_token = ?`, [publicToken]);
 }
 
 /* ----------------------------- Check-ins ----------------------------- */
 
 // Scanning a building barcode lets anyone check in (site attendance).
-export function createCheckIn(siteId: string, name: string | null): { id: string; created_at: string; today_count: number } {
-  if (!getSite(siteId)) throw new Error("Unknown building");
+export async function createCheckIn(
+  siteId: string,
+  name: string | null
+): Promise<{ id: string; created_at: string; today_count: number }> {
+  if (!(await getSite(siteId))) throw new Error("Unknown building");
   const row = { id: id("chk"), site_id: siteId, name: name?.trim() || null, created_at: now() };
-  db.prepare(`INSERT INTO check_ins (id, site_id, name, created_at) VALUES (@id, @site_id, @name, @created_at)`).run(row);
-  return { id: row.id, created_at: row.created_at, today_count: countCheckInsToday(siteId) };
+  await q.run(`INSERT INTO check_ins (id, site_id, name, created_at) VALUES (@id, @site_id, @name, @created_at)`, row);
+  return { id: row.id, created_at: row.created_at, today_count: await countCheckInsToday(siteId) };
 }
 
 /** How many check-ins this building has had today (local-ish: matches ISO date). */
-export function countCheckInsToday(siteId: string): number {
+export async function countCheckInsToday(siteId: string): Promise<number> {
   const day = now().slice(0, 10);
-  const r = db
-    .prepare(`SELECT COUNT(*) AS n FROM check_ins WHERE site_id = ? AND substr(created_at, 1, 10) = ?`)
-    .get(siteId, day) as { n: number };
-  return r.n;
+  const r = await q.get<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM check_ins WHERE site_id = ? AND substr(created_at, 1, 10) = ?`,
+    [siteId, day]
+  );
+  return r?.n ?? 0;
 }
 
 /* ===========================================================================
@@ -369,144 +378,150 @@ export function countCheckInsToday(siteId: string): number {
 
 /* ----------------------------- Blocks ----------------------------- */
 
-export function listBlocks(siteId: string): Block[] {
-  return db
-    .prepare(`SELECT * FROM blocks WHERE site_id = ? ORDER BY sort_order ASC, created_at ASC`)
-    .all(siteId) as Block[];
+export async function listBlocks(siteId: string): Promise<Block[]> {
+  return q.all<Block>(`SELECT * FROM blocks WHERE site_id = ? ORDER BY sort_order ASC, created_at ASC`, [siteId]);
 }
 
-export function getBlock(blockId: string): Block | undefined {
-  return db.prepare(`SELECT * FROM blocks WHERE id = ?`).get(blockId) as Block | undefined;
+export async function getBlock(blockId: string): Promise<Block | undefined> {
+  return q.get<Block>(`SELECT * FROM blocks WHERE id = ?`, [blockId]);
 }
 
-export function createBlock(input: {
+export async function createBlock(input: {
   site_id: string;
   name: string;
   label?: string;
   drawing_id?: string | null;
-}): Block {
-  const maxOrder = db
-    .prepare(`SELECT COALESCE(MAX(sort_order), 0) AS m FROM blocks WHERE site_id = ?`)
-    .get(input.site_id) as { m: number };
+}): Promise<Block> {
+  const maxOrder = await q.get<{ m: number }>(
+    `SELECT COALESCE(MAX(sort_order), 0) AS m FROM blocks WHERE site_id = ?`,
+    [input.site_id]
+  );
   const block: Block = {
     id: id("block"),
     site_id: input.site_id,
     name: input.name,
     label: input.label?.trim() || `Block ${input.name}`,
-    sort_order: maxOrder.m + 1,
+    sort_order: (maxOrder?.m ?? 0) + 1,
     drawing_id: input.drawing_id ?? null,
     created_at: now(),
   };
-  db.prepare(
+  await q.run(
     `INSERT INTO blocks (id, site_id, name, label, sort_order, drawing_id, created_at)
-     VALUES (@id, @site_id, @name, @label, @sort_order, @drawing_id, @created_at)`
-  ).run(block);
+     VALUES (@id, @site_id, @name, @label, @sort_order, @drawing_id, @created_at)`,
+    block
+  );
   return block;
 }
 
 /**
  * Persist a block's analysed drawing as Floor → Flat → Room rows in one
  * transaction. Each block gets its own floor rows (floors are unique per block).
- * Flat labels follow the screenshot convention "<BlockName>-<floor><nn>".
  */
-export function bulkCreateBlockTree(
+export async function bulkCreateBlockTree(
   blockId: string,
   drawingId: string | null,
   floors: ExtractedFloor[]
-): { floors: number; flats: number; rooms: number } {
-  const block = getBlock(blockId);
+): Promise<{ floors: number; flats: number; rooms: number }> {
+  const block = await getBlock(blockId);
   if (!block) throw new Error("Block not found");
 
   const counts = { floors: 0, flats: 0, rooms: 0 };
-  // Flats are numbered sequentially across the whole building — "Flat 1", "Flat 2",
-  // … up to however many there are (client: drop the block-letter "A-101" scheme).
+  // Flats are numbered sequentially across the whole building — "Flat 1", "Flat 2", …
   let flatSeq = 0;
-  const tx = db.transaction(() => {
+
+  const tx = await getClient().transaction("write");
+  try {
     // Replace any previously-extracted floors for this block (idempotent re-runs).
-    db.prepare(`DELETE FROM floors WHERE block_id = ?`).run(blockId);
+    await tx.execute({ sql: `DELETE FROM floors WHERE block_id = ?`, args: [blockId] });
 
     for (const f of floors) {
       const floorId = id("floor");
-      db.prepare(
-        `INSERT INTO floors (id, site_id, block_id, floor_no, label, drawing_id, page_no)
-         VALUES (@id, @site_id, @block_id, @floor_no, @label, @drawing_id, @page_no)`
-      ).run({
-        id: floorId,
-        site_id: block.site_id,
-        block_id: blockId,
-        floor_no: f.floor_no,
-        label: f.label,
-        drawing_id: f.drawing_id ?? drawingId, // per-floor source when merged
-        page_no: f.page_no,
+      await tx.execute({
+        sql: `INSERT INTO floors (id, site_id, block_id, floor_no, label, drawing_id, page_no)
+              VALUES (@id, @site_id, @block_id, @floor_no, @label, @drawing_id, @page_no)`,
+        args: {
+          id: floorId,
+          site_id: block.site_id,
+          block_id: blockId,
+          floor_no: f.floor_no,
+          label: f.label,
+          drawing_id: f.drawing_id ?? drawingId ?? null, // per-floor source when merged
+          page_no: f.page_no,
+        },
       });
       counts.floors++;
 
-      f.flats.forEach((flat, fi) => {
+      for (let fi = 0; fi < f.flats.length; fi++) {
+        const flat = f.flats[fi];
         flatSeq++;
         const flatId = id("flat");
-        const flatLabel = `Flat ${flatSeq}`;
-        db.prepare(
-          `INSERT INTO flats (id, floor_id, flat_no, label, unit_type, area, x_norm, y_norm, sort_order, created_at)
-           VALUES (@id, @floor_id, @flat_no, @label, @unit_type, @area, @x_norm, @y_norm, @sort_order, @created_at)`
-        ).run({
-          id: flatId,
-          floor_id: floorId,
-          flat_no: String(flatSeq),
-          label: flatLabel,
-          unit_type: flat.unit_type ?? null,
-          area: flat.area ?? null,
-          x_norm: flat.x_norm,
-          y_norm: flat.y_norm,
-          sort_order: fi,
-          created_at: now(),
+        await tx.execute({
+          sql: `INSERT INTO flats (id, floor_id, flat_no, label, unit_type, area, x_norm, y_norm, sort_order, created_at)
+                VALUES (@id, @floor_id, @flat_no, @label, @unit_type, @area, @x_norm, @y_norm, @sort_order, @created_at)`,
+          args: {
+            id: flatId,
+            floor_id: floorId,
+            flat_no: String(flatSeq),
+            label: `Flat ${flatSeq}`,
+            unit_type: flat.unit_type ?? null,
+            area: flat.area ?? null,
+            x_norm: flat.x_norm,
+            y_norm: flat.y_norm,
+            sort_order: fi,
+            created_at: now(),
+          },
         });
         counts.flats++;
 
-        flat.rooms.forEach((room, ri) => {
-          db.prepare(
-            `INSERT INTO rooms (id, flat_id, name, area, x_norm, y_norm, sort_order, created_at)
-             VALUES (@id, @flat_id, @name, @area, @x_norm, @y_norm, @sort_order, @created_at)`
-          ).run({
-            id: id("room"),
-            flat_id: flatId,
-            name: room.name,
-            area: room.area ?? null,
-            x_norm: room.x_norm,
-            y_norm: room.y_norm,
-            sort_order: ri,
-            created_at: now(),
+        for (let ri = 0; ri < flat.rooms.length; ri++) {
+          const room = flat.rooms[ri];
+          await tx.execute({
+            sql: `INSERT INTO rooms (id, flat_id, name, area, x_norm, y_norm, sort_order, created_at)
+                  VALUES (@id, @flat_id, @name, @area, @x_norm, @y_norm, @sort_order, @created_at)`,
+            args: {
+              id: id("room"),
+              flat_id: flatId,
+              name: room.name,
+              area: room.area ?? null,
+              x_norm: room.x_norm,
+              y_norm: room.y_norm,
+              sort_order: ri,
+              created_at: now(),
+            },
           });
           counts.rooms++;
-        });
-      });
+        }
+      }
     }
-  });
-  tx();
+    await tx.commit();
+  } catch (e) {
+    await tx.rollback();
+    throw e;
+  }
   return counts;
 }
 
 /* ----------------------------- Project tree ----------------------------- */
 
-export function getProjectTree(siteId: string): ProjectTree | undefined {
-  const site = getSite(siteId);
+export async function getProjectTree(siteId: string): Promise<ProjectTree | undefined> {
+  const site = await getSite(siteId);
   if (!site) return undefined;
 
-  const blocks = listBlocks(siteId);
-  const allFloors = db
-    .prepare(`SELECT * FROM floors WHERE site_id = ? ORDER BY floor_no ASC`)
-    .all(siteId) as Array<FloorNode & { site_id: string }>;
-  const flats = db
-    .prepare(
-      `SELECT fl.* FROM flats fl JOIN floors f ON f.id = fl.floor_id WHERE f.site_id = ?
-       ORDER BY fl.sort_order ASC`
-    )
-    .all(siteId) as Flat[];
-  const rooms = db
-    .prepare(
-      `SELECT r.* FROM rooms r JOIN flats fl ON fl.id = r.flat_id JOIN floors f ON f.id = fl.floor_id
-       WHERE f.site_id = ? ORDER BY r.sort_order ASC`
-    )
-    .all(siteId) as Room[];
+  const blocks = await listBlocks(siteId);
+  const allFloors = await q.all<FloorNode & { site_id: string }>(
+    `SELECT * FROM floors WHERE site_id = ? ORDER BY floor_no ASC`,
+    [siteId]
+  );
+  const flats = await q.all<Flat>(
+    `SELECT fl.* FROM flats fl JOIN floors f ON f.id = fl.floor_id WHERE f.site_id = ?
+     ORDER BY fl.sort_order ASC`,
+    [siteId]
+  );
+  const rooms = await q.all<Room>(
+    `SELECT r.* FROM rooms r JOIN flats fl ON fl.id = r.flat_id JOIN floors f ON f.id = fl.floor_id
+     WHERE f.site_id = ? ORDER BY r.sort_order ASC`,
+    [siteId]
+  );
 
   const roomsByFlat = new Map<string, Room[]>();
   for (const r of rooms) (roomsByFlat.get(r.flat_id) ?? roomsByFlat.set(r.flat_id, []).get(r.flat_id)!).push(r);
@@ -516,7 +531,7 @@ export function getProjectTree(siteId: string): ProjectTree | undefined {
   for (const f of allFloors)
     (floorsByBlock.get(f.block_id) ?? floorsByBlock.set(f.block_id, []).get(f.block_id)!).push(f);
 
-  const buildFloor = (f: (typeof allFloors)[number]): FloorNode => ({
+  const buildFloor = async (f: (typeof allFloors)[number]): Promise<FloorNode> => ({
     id: f.id,
     block_id: f.block_id,
     floor_no: f.floor_no,
@@ -525,17 +540,19 @@ export function getProjectTree(siteId: string): ProjectTree | undefined {
     page_no: f.page_no,
     x_norm: f.x_norm ?? null,
     y_norm: f.y_norm ?? null,
-    drawing: floorDrawingRef(f),
+    drawing: await floorDrawingRef(f),
     flats: (flatsByFloor.get(f.id) ?? []).map((fl) => ({
       ...fl,
       rooms: roomsByFlat.get(fl.id) ?? [],
     })),
   });
 
-  const blockNodes: BlockNode[] = blocks.map((b) => ({
-    ...b,
-    floors: (floorsByBlock.get(b.id) ?? []).map(buildFloor),
-  }));
+  const blockNodes: BlockNode[] = await Promise.all(
+    blocks.map(async (b) => ({
+      ...b,
+      floors: await Promise.all((floorsByBlock.get(b.id) ?? []).map(buildFloor)),
+    }))
+  );
 
   return { site, blocks: blockNodes };
 }
@@ -543,51 +560,49 @@ export function getProjectTree(siteId: string): ProjectTree | undefined {
 /* ----------------------------- Barcodes ----------------------------- */
 
 /** Resolve a node's printable label (used when minting its barcode). */
-function nodeLabel(type: BarcodeTargetType, targetId: string): string | undefined {
+async function nodeLabel(type: BarcodeTargetType, targetId: string): Promise<string | undefined> {
   switch (type) {
     case "site": {
-      const s = getSite(targetId);
+      const s = await getSite(targetId);
       return s?.site_name;
     }
     case "block": {
-      const b = getBlock(targetId);
+      const b = await getBlock(targetId);
       return b?.label;
     }
     case "floor": {
-      const f = db.prepare(`SELECT * FROM floors WHERE id = ?`).get(targetId) as
-        | { label: string | null; floor_no: number }
-        | undefined;
+      const f = await q.get<{ label: string | null; floor_no: number }>(`SELECT * FROM floors WHERE id = ?`, [targetId]);
       return f ? f.label || `Floor ${f.floor_no}` : undefined;
     }
     case "flat": {
-      const fl = db.prepare(`SELECT label FROM flats WHERE id = ?`).get(targetId) as
-        | { label: string }
-        | undefined;
+      const fl = await q.get<{ label: string }>(`SELECT label FROM flats WHERE id = ?`, [targetId]);
       return fl?.label;
     }
     case "room": {
-      const r = db
-        .prepare(`SELECT r.name, fl.label AS flat FROM rooms r JOIN flats fl ON fl.id = r.flat_id WHERE r.id = ?`)
-        .get(targetId) as { name: string; flat: string } | undefined;
+      const r = await q.get<{ name: string; flat: string }>(
+        `SELECT r.name, fl.label AS flat FROM rooms r JOIN flats fl ON fl.id = r.flat_id WHERE r.id = ?`,
+        [targetId]
+      );
       return r ? `${r.flat} · ${r.name}` : undefined;
     }
   }
 }
 
 /** Mint (or return the existing) barcode for a tree node; keeps target_url fresh. */
-export function mintBarcode(type: BarcodeTargetType, targetId: string, origin: string): Barcode {
-  const existing = db
-    .prepare(`SELECT * FROM barcodes WHERE target_type = ? AND target_id = ?`)
-    .get(type, targetId) as Barcode | undefined;
+export async function mintBarcode(type: BarcodeTargetType, targetId: string, origin: string): Promise<Barcode> {
+  const existing = await q.get<Barcode>(`SELECT * FROM barcodes WHERE target_type = ? AND target_id = ?`, [
+    type,
+    targetId,
+  ]);
   if (existing) {
     const target = `${origin}/v/${existing.public_token}`;
     if (existing.target_url !== target) {
-      db.prepare(`UPDATE barcodes SET target_url = ? WHERE id = ?`).run(target, existing.id);
+      await q.run(`UPDATE barcodes SET target_url = ? WHERE id = ?`, [target, existing.id]);
       existing.target_url = target;
     }
     return existing;
   }
-  const label = nodeLabel(type, targetId);
+  const label = await nodeLabel(type, targetId);
   if (label === undefined) throw new Error(`Unknown ${type} node: ${targetId}`);
   const tok = token();
   const bc: Barcode = {
@@ -601,59 +616,62 @@ export function mintBarcode(type: BarcodeTargetType, targetId: string, origin: s
     scan_count: 0,
     created_at: now(),
   };
-  db.prepare(
+  await q.run(
     `INSERT INTO barcodes (id, target_type, target_id, label, public_token, target_url, status, scan_count, created_at)
-     VALUES (@id, @target_type, @target_id, @label, @public_token, @target_url, @status, @scan_count, @created_at)`
-  ).run(bc);
+     VALUES (@id, @target_type, @target_id, @label, @public_token, @target_url, @status, @scan_count, @created_at)`,
+    bc
+  );
   return bc;
 }
 
-export function listBarcodes(siteId: string): Barcode[] {
+export async function listBarcodes(siteId: string): Promise<Barcode[]> {
   // Barcodes for any node belonging to this site (resolved per type).
-  const all = db.prepare(`SELECT * FROM barcodes`).all() as Barcode[];
-  return all.filter((b) => barcodeBelongsToSite(b, siteId));
+  const all = await q.all<Barcode>(`SELECT * FROM barcodes`);
+  const flags = await Promise.all(all.map((b) => barcodeBelongsToSite(b, siteId)));
+  return all.filter((_, i) => flags[i]);
 }
 
-function barcodeBelongsToSite(b: Barcode, siteId: string): boolean {
+async function barcodeBelongsToSite(b: Barcode, siteId: string): Promise<boolean> {
   switch (b.target_type) {
     case "site":
       return b.target_id === siteId;
     case "block":
-      return getBlock(b.target_id)?.site_id === siteId;
+      return (await getBlock(b.target_id))?.site_id === siteId;
     case "floor":
       return (
-        (db.prepare(`SELECT site_id FROM floors WHERE id = ?`).get(b.target_id) as { site_id: string } | undefined)
-          ?.site_id === siteId
+        (await q.get<{ site_id: string }>(`SELECT site_id FROM floors WHERE id = ?`, [b.target_id]))?.site_id === siteId
       );
     case "flat":
       return (
-        (db
-          .prepare(`SELECT f.site_id AS s FROM flats fl JOIN floors f ON f.id = fl.floor_id WHERE fl.id = ?`)
-          .get(b.target_id) as { s: string } | undefined)?.s === siteId
+        (
+          await q.get<{ s: string }>(
+            `SELECT f.site_id AS s FROM flats fl JOIN floors f ON f.id = fl.floor_id WHERE fl.id = ?`,
+            [b.target_id]
+          )
+        )?.s === siteId
       );
     case "room":
       return (
-        (db
-          .prepare(
-            `SELECT f.site_id AS s FROM rooms r JOIN flats fl ON fl.id = r.flat_id JOIN floors f ON f.id = fl.floor_id WHERE r.id = ?`
+        (
+          await q.get<{ s: string }>(
+            `SELECT f.site_id AS s FROM rooms r JOIN flats fl ON fl.id = r.flat_id JOIN floors f ON f.id = fl.floor_id WHERE r.id = ?`,
+            [b.target_id]
           )
-          .get(b.target_id) as { s: string } | undefined)?.s === siteId
+        )?.s === siteId
       );
   }
 }
 
 /** Delete barcodes whose target node no longer exists (run after structural
  *  deletes, which cascade child rows but leave the unlinked `barcodes` table). */
-export function pruneOrphanBarcodes(): number {
-  const all = db.prepare(`SELECT id, target_type, target_id FROM barcodes`).all() as {
-    id: string;
-    target_type: BarcodeTargetType;
-    target_id: string;
-  }[];
+export async function pruneOrphanBarcodes(): Promise<number> {
+  const all = await q.all<{ id: string; target_type: BarcodeTargetType; target_id: string }>(
+    `SELECT id, target_type, target_id FROM barcodes`
+  );
   let removed = 0;
   for (const b of all) {
-    if (nodeLabel(b.target_type, b.target_id) === undefined) {
-      db.prepare(`DELETE FROM barcodes WHERE id = ?`).run(b.id);
+    if ((await nodeLabel(b.target_type, b.target_id)) === undefined) {
+      await q.run(`DELETE FROM barcodes WHERE id = ?`, [b.id]);
       removed++;
     }
   }
@@ -662,45 +680,46 @@ export function pruneOrphanBarcodes(): number {
 
 /* ----------------------------- Edit / delete nodes ----------------------------- */
 
-export function updateBlock(blockId: string, patch: { name?: string; label?: string }): Block | undefined {
-  const b = getBlock(blockId);
+export async function updateBlock(blockId: string, patch: { name?: string; label?: string }): Promise<Block | undefined> {
+  const b = await getBlock(blockId);
   if (!b) return undefined;
   const next = {
     ...b,
     name: patch.name?.trim() || b.name,
     label: patch.label?.trim() || b.label,
   };
-  db.prepare(`UPDATE blocks SET name=@name, label=@label WHERE id=@id`).run(next);
+  await q.run(`UPDATE blocks SET name=@name, label=@label WHERE id=@id`, next);
   return next;
 }
 
-export function deleteBlock(blockId: string): boolean {
-  const res = db.prepare(`DELETE FROM blocks WHERE id = ?`).run(blockId);
+export async function deleteBlock(blockId: string): Promise<boolean> {
+  const res = await q.run(`DELETE FROM blocks WHERE id = ?`, [blockId]);
   if (res.changes === 0) return false;
-  pruneOrphanBarcodes();
+  await pruneOrphanBarcodes();
   return true;
 }
 
-export function updateFloor(
+export async function updateFloor(
   floorId: string,
   patch: { label?: string; floor_no?: number; x_norm?: number; y_norm?: number }
-): boolean {
-  const f = db.prepare(`SELECT * FROM floors WHERE id = ?`).get(floorId) as
-    | { label: string | null; floor_no: number; x_norm: number | null; y_norm: number | null }
-    | undefined;
+): Promise<boolean> {
+  const f = await q.get<{ label: string | null; floor_no: number; x_norm: number | null; y_norm: number | null }>(
+    `SELECT * FROM floors WHERE id = ?`,
+    [floorId]
+  );
   if (!f) return false;
   const label = patch.label !== undefined ? patch.label : f.label;
   const floorNo = patch.floor_no !== undefined && Number.isFinite(patch.floor_no) ? patch.floor_no : f.floor_no;
   const x = patch.x_norm !== undefined ? patch.x_norm : f.x_norm;
   const y = patch.y_norm !== undefined ? patch.y_norm : f.y_norm;
-  db.prepare(`UPDATE floors SET label=?, floor_no=?, x_norm=?, y_norm=? WHERE id=?`).run(label, floorNo, x, y, floorId);
+  await q.run(`UPDATE floors SET label=?, floor_no=?, x_norm=?, y_norm=? WHERE id=?`, [label, floorNo, x, y, floorId]);
   return true;
 }
 
-export function deleteFloor(floorId: string): boolean {
-  const res = db.prepare(`DELETE FROM floors WHERE id = ?`).run(floorId);
+export async function deleteFloor(floorId: string): Promise<boolean> {
+  const res = await q.run(`DELETE FROM floors WHERE id = ?`, [floorId]);
   if (res.changes === 0) return false;
-  pruneOrphanBarcodes();
+  await pruneOrphanBarcodes();
   return true;
 }
 
@@ -718,11 +737,11 @@ export function parseBoundary(s: string | null | undefined): { x: number; y: num
   return null;
 }
 
-export function updateFlat(
+export async function updateFlat(
   flatId: string,
   patch: { label?: string; flat_no?: string; unit_type?: string | null; area?: string | null; x_norm?: number; y_norm?: number; boundary?: string | null }
-): boolean {
-  const fl = db.prepare(`SELECT * FROM flats WHERE id = ?`).get(flatId) as Flat | undefined;
+): Promise<boolean> {
+  const fl = await q.get<Flat>(`SELECT * FROM flats WHERE id = ?`, [flatId]);
   if (!fl) return false;
   const next = {
     label: patch.label?.trim() || fl.label,
@@ -734,22 +753,25 @@ export function updateFlat(
     boundary: patch.boundary !== undefined ? patch.boundary : fl.boundary,
     id: flatId,
   };
-  db.prepare(`UPDATE flats SET label=@label, flat_no=@flat_no, unit_type=@unit_type, area=@area, x_norm=@x_norm, y_norm=@y_norm, boundary=@boundary WHERE id=@id`).run(next);
+  await q.run(
+    `UPDATE flats SET label=@label, flat_no=@flat_no, unit_type=@unit_type, area=@area, x_norm=@x_norm, y_norm=@y_norm, boundary=@boundary WHERE id=@id`,
+    next
+  );
   return true;
 }
 
-export function deleteFlat(flatId: string): boolean {
-  const res = db.prepare(`DELETE FROM flats WHERE id = ?`).run(flatId);
+export async function deleteFlat(flatId: string): Promise<boolean> {
+  const res = await q.run(`DELETE FROM flats WHERE id = ?`, [flatId]);
   if (res.changes === 0) return false;
-  pruneOrphanBarcodes();
+  await pruneOrphanBarcodes();
   return true;
 }
 
-export function updateRoom(
+export async function updateRoom(
   roomId: string,
   patch: { name?: string; area?: string | null; x_norm?: number; y_norm?: number }
-): boolean {
-  const r = db.prepare(`SELECT * FROM rooms WHERE id = ?`).get(roomId) as Room | undefined;
+): Promise<boolean> {
+  const r = await q.get<Room>(`SELECT * FROM rooms WHERE id = ?`, [roomId]);
   if (!r) return false;
   const next = {
     name: patch.name?.trim() || r.name,
@@ -758,14 +780,14 @@ export function updateRoom(
     y_norm: patch.y_norm !== undefined ? patch.y_norm : r.y_norm,
     id: roomId,
   };
-  db.prepare(`UPDATE rooms SET name=@name, area=@area, x_norm=@x_norm, y_norm=@y_norm WHERE id=@id`).run(next);
+  await q.run(`UPDATE rooms SET name=@name, area=@area, x_norm=@x_norm, y_norm=@y_norm WHERE id=@id`, next);
   return true;
 }
 
-export function deleteRoom(roomId: string): boolean {
-  const res = db.prepare(`DELETE FROM rooms WHERE id = ?`).run(roomId);
+export async function deleteRoom(roomId: string): Promise<boolean> {
+  const res = await q.run(`DELETE FROM rooms WHERE id = ?`, [roomId]);
   if (res.changes === 0) return false;
-  pruneOrphanBarcodes();
+  await pruneOrphanBarcodes();
   return true;
 }
 
@@ -784,62 +806,60 @@ interface FloorRow {
 }
 
 /** Resolve a floor row to its renderable drawing page (null if no drawing). */
-function floorDrawingRef(f: FloorRow): DrawingRef | null {
+async function floorDrawingRef(f: FloorRow): Promise<DrawingRef | null> {
   if (!f.drawing_id) return null;
-  const d = getDrawing(f.drawing_id);
+  const d = await getDrawing(f.drawing_id);
   if (!d) return null;
   return { file_url: d.file_url, file_type: d.file_type, page_no: f.page_no, label: f.label || `Floor ${f.floor_no}` };
 }
 
-function floorsOf(where: "site" | "block", id: string): FloorRow[] {
+async function floorsOf(where: "site" | "block", id: string): Promise<FloorRow[]> {
   // Only block-scoped floors are part of the new model; ignore legacy strays
   // (block_id NULL) that the drawing-upload's ensureFloor may have created.
   const sql =
     where === "site"
       ? `SELECT * FROM floors WHERE site_id = ? AND block_id IS NOT NULL ORDER BY floor_no ASC`
       : `SELECT * FROM floors WHERE block_id = ? ORDER BY floor_no ASC`;
-  return db.prepare(sql).all(id) as FloorRow[];
+  return q.all<FloorRow>(sql, [id]);
 }
 
-export function incrementBarcodeScan(token: string): void {
-  db.prepare(`UPDATE barcodes SET scan_count = scan_count + 1 WHERE public_token = ?`).run(token);
+export async function incrementBarcodeScan(token: string): Promise<void> {
+  await q.run(`UPDATE barcodes SET scan_count = scan_count + 1 WHERE public_token = ?`, [token]);
 }
 
 /** Build a synthesized floor: the base plan + every flat/room overlaid (only
  *  those with positions). Optionally flag a target flat/room as the scanned one. */
-function floorScan(f: FloorRow, targetFlatId?: string, targetRoomId?: string): ScanFloor | null {
-  const drawing = floorDrawingRef(f);
+async function floorScan(f: FloorRow, targetFlatId?: string, targetRoomId?: string): Promise<ScanFloor | null> {
+  const drawing = await floorDrawingRef(f);
   if (!drawing) return null;
-  const flatRows = db
-    .prepare(`SELECT * FROM flats WHERE floor_id = ? ORDER BY sort_order ASC`)
-    .all(f.id) as Flat[];
-  const flats: ScanFlat[] = flatRows
-    .filter((fl) => fl.x_norm != null && fl.y_norm != null)
-    .map((fl) => {
-      const roomRows = db
-        .prepare(`SELECT * FROM rooms WHERE flat_id = ? ORDER BY sort_order ASC`)
-        .all(fl.id) as Room[];
-      return {
-        id: fl.id,
-        label: fl.label,
-        unit_type: fl.unit_type,
-        area: fl.area,
-        x_norm: fl.x_norm!,
-        y_norm: fl.y_norm!,
-        boundary: parseBoundary(fl.boundary),
-        is_target: fl.id === targetFlatId,
-        rooms: roomRows
-          .filter((r) => r.x_norm != null && r.y_norm != null)
-          .map((r) => ({
-            id: r.id,
-            name: r.name,
-            area: r.area,
-            x_norm: r.x_norm!,
-            y_norm: r.y_norm!,
-            is_target: r.id === targetRoomId,
-          })),
-      };
-    });
+  const flatRows = await q.all<Flat>(`SELECT * FROM flats WHERE floor_id = ? ORDER BY sort_order ASC`, [f.id]);
+  const flats: ScanFlat[] = await Promise.all(
+    flatRows
+      .filter((fl) => fl.x_norm != null && fl.y_norm != null)
+      .map(async (fl) => {
+        const roomRows = await q.all<Room>(`SELECT * FROM rooms WHERE flat_id = ? ORDER BY sort_order ASC`, [fl.id]);
+        return {
+          id: fl.id,
+          label: fl.label,
+          unit_type: fl.unit_type,
+          area: fl.area,
+          x_norm: fl.x_norm!,
+          y_norm: fl.y_norm!,
+          boundary: parseBoundary(fl.boundary),
+          is_target: fl.id === targetFlatId,
+          rooms: roomRows
+            .filter((r) => r.x_norm != null && r.y_norm != null)
+            .map((r) => ({
+              id: r.id,
+              name: r.name,
+              area: r.area,
+              x_norm: r.x_norm!,
+              y_norm: r.y_norm!,
+              is_target: r.id === targetRoomId,
+            })),
+        };
+      })
+  );
   return { floor_id: f.id, label: f.label || `Floor ${f.floor_no}`, drawing, flats };
 }
 
@@ -848,55 +868,57 @@ function floorScan(f: FloorRow, targetFlatId?: string, targetRoomId?: string): S
  * plans (base drawing + every flat/room/area/type overlaid), with the scanned
  * node flagged. Legacy pin tokens fall back to the existing pin view.
  */
-export function resolveScan(token: string): ScanResult | undefined {
-  const bc = db.prepare(`SELECT * FROM barcodes WHERE public_token = ?`).get(token) as Barcode | undefined;
+export async function resolveScan(token: string): Promise<ScanResult | undefined> {
+  const bc = await q.get<Barcode>(`SELECT * FROM barcodes WHERE public_token = ?`, [token]);
   if (bc && bc.status === "active") return resolveBarcode(bc);
 
-  const loc = getPublicLocation(token);
+  const loc = await getPublicLocation(token);
   if (loc) return { kind: "pin", ...loc };
   return undefined;
 }
 
-function resolveBarcode(bc: Barcode): ScanResult | undefined {
+async function resolveBarcode(bc: Barcode): Promise<ScanResult | undefined> {
   const { target_type: type, target_id: id, label } = bc;
   const base = { kind: "barcode" as const, token: bc.public_token, target_type: type, label };
-  const pack = (siteId: string, floors: ScanFloor[]): ScanResult | undefined => {
-    const site = getSite(siteId);
+  const pack = async (siteId: string, floors: ScanFloor[]): Promise<ScanResult | undefined> => {
+    const site = await getSite(siteId);
     if (!site) return undefined;
     return { ...base, site, floors };
   };
-  const floorById = (fid: string) => db.prepare(`SELECT * FROM floors WHERE id = ?`).get(fid) as FloorRow | undefined;
+  const floorById = (fid: string) => q.get<FloorRow>(`SELECT * FROM floors WHERE id = ?`, [fid]);
+  const scanFloors = async (rows: FloorRow[]): Promise<ScanFloor[]> =>
+    (await Promise.all(rows.map((f) => floorScan(f)))).filter((x): x is ScanFloor => !!x);
 
   if (type === "site") {
-    return pack(id, floorsOf("site", id).map((f) => floorScan(f)).filter((x): x is ScanFloor => !!x));
+    return pack(id, await scanFloors(await floorsOf("site", id)));
   }
   if (type === "block") {
-    const block = getBlock(id);
+    const block = await getBlock(id);
     if (!block) return undefined;
-    return pack(block.site_id, floorsOf("block", id).map((f) => floorScan(f)).filter((x): x is ScanFloor => !!x));
+    return pack(block.site_id, await scanFloors(await floorsOf("block", id)));
   }
   if (type === "floor") {
-    const f = floorById(id);
+    const f = await floorById(id);
     if (!f) return undefined;
-    const fs = floorScan(f);
+    const fs = await floorScan(f);
     return pack(f.site_id, fs ? [fs] : []);
   }
   if (type === "flat") {
-    const fl = db.prepare(`SELECT * FROM flats WHERE id = ?`).get(id) as Flat | undefined;
+    const fl = await q.get<Flat>(`SELECT * FROM flats WHERE id = ?`, [id]);
     if (!fl) return undefined;
-    const f = floorById(fl.floor_id);
+    const f = await floorById(fl.floor_id);
     if (!f) return undefined;
-    const fs = floorScan(f, fl.id);
+    const fs = await floorScan(f, fl.id);
     return pack(f.site_id, fs ? [fs] : []);
   }
   if (type === "room") {
-    const r = db.prepare(`SELECT * FROM rooms WHERE id = ?`).get(id) as Room | undefined;
+    const r = await q.get<Room>(`SELECT * FROM rooms WHERE id = ?`, [id]);
     if (!r) return undefined;
-    const fl = db.prepare(`SELECT * FROM flats WHERE id = ?`).get(r.flat_id) as Flat | undefined;
+    const fl = await q.get<Flat>(`SELECT * FROM flats WHERE id = ?`, [r.flat_id]);
     if (!fl) return undefined;
-    const f = floorById(fl.floor_id);
+    const f = await floorById(fl.floor_id);
     if (!f) return undefined;
-    const fs = floorScan(f, fl.id, r.id);
+    const fs = await floorScan(f, fl.id, r.id);
     return pack(f.site_id, fs ? [fs] : []);
   }
   return undefined;
@@ -906,52 +928,64 @@ function resolveBarcode(bc: Barcode): ScanResult | undefined {
  * "Pins" section: every floor of a site with its drawing + all its flats pinned
  * (the "final drawing with all details"). Floors without a drawing are omitted.
  */
-export function getSitePins(siteId: string): SitePins | undefined {
-  const site = getSite(siteId);
+export async function getSitePins(siteId: string): Promise<SitePins | undefined> {
+  const site = await getSite(siteId);
   if (!site) return undefined;
 
-  const rows = db
-    .prepare(
-      `SELECT f.*, b.label AS block_label, b.sort_order AS block_order
-       FROM floors f LEFT JOIN blocks b ON b.id = f.block_id
-       WHERE f.site_id = ? AND f.block_id IS NOT NULL ORDER BY b.sort_order ASC, f.floor_no ASC`
-    )
-    .all(siteId) as (FloorRow & { block_label: string | null })[];
+  const rows = await q.all<FloorRow & { block_label: string | null }>(
+    `SELECT f.*, b.label AS block_label, b.sort_order AS block_order
+     FROM floors f LEFT JOIN blocks b ON b.id = f.block_id
+     WHERE f.site_id = ? AND f.block_id IS NOT NULL ORDER BY b.sort_order ASC, f.floor_no ASC`,
+    [siteId]
+  );
 
-  const floors = rows.map((f) => {
-    const flats = (
-      db
-        .prepare(`SELECT id, label, unit_type, area, x_norm, y_norm, boundary FROM flats WHERE floor_id = ? ORDER BY sort_order ASC`)
-        .all(f.id) as { id: string; label: string; unit_type: string | null; area: string | null; x_norm: number | null; y_norm: number | null; boundary: string | null }[]
-    )
-      .filter((fl) => fl.x_norm != null && fl.y_norm != null)
-      .map((fl) => ({
-        id: fl.id,
-        label: fl.label,
-        unit_type: fl.unit_type,
-        area: fl.area,
-        x_norm: fl.x_norm!,
-        y_norm: fl.y_norm!,
-        boundary: parseBoundary(fl.boundary),
-        rooms: (
-          db
-            .prepare(`SELECT id, name, x_norm, y_norm FROM rooms WHERE flat_id = ? ORDER BY sort_order ASC`)
-            .all(fl.id) as { id: string; name: string; x_norm: number | null; y_norm: number | null }[]
-        )
-          .filter((r) => r.x_norm != null && r.y_norm != null)
-          .map((r) => ({ id: r.id, name: r.name, x_norm: r.x_norm!, y_norm: r.y_norm! })),
-      }));
-    return {
-      id: f.id,
-      block_label: f.block_label || "Block",
-      floor_no: f.floor_no,
-      label: f.label || `Floor ${f.floor_no}`,
-      drawing: floorDrawingRef(f),
-      x_norm: f.x_norm ?? null,
-      y_norm: f.y_norm ?? null,
-      flats,
-    };
-  });
+  const floors = await Promise.all(
+    rows.map(async (f) => {
+      const flatRows = await q.all<{
+        id: string;
+        label: string;
+        unit_type: string | null;
+        area: string | null;
+        x_norm: number | null;
+        y_norm: number | null;
+        boundary: string | null;
+      }>(
+        `SELECT id, label, unit_type, area, x_norm, y_norm, boundary FROM flats WHERE floor_id = ? ORDER BY sort_order ASC`,
+        [f.id]
+      );
+      const flats = await Promise.all(
+        flatRows
+          .filter((fl) => fl.x_norm != null && fl.y_norm != null)
+          .map(async (fl) => ({
+            id: fl.id,
+            label: fl.label,
+            unit_type: fl.unit_type,
+            area: fl.area,
+            x_norm: fl.x_norm!,
+            y_norm: fl.y_norm!,
+            boundary: parseBoundary(fl.boundary),
+            rooms: (
+              await q.all<{ id: string; name: string; x_norm: number | null; y_norm: number | null }>(
+                `SELECT id, name, x_norm, y_norm FROM rooms WHERE flat_id = ? ORDER BY sort_order ASC`,
+                [fl.id]
+              )
+            )
+              .filter((r) => r.x_norm != null && r.y_norm != null)
+              .map((r) => ({ id: r.id, name: r.name, x_norm: r.x_norm!, y_norm: r.y_norm! })),
+          }))
+      );
+      return {
+        id: f.id,
+        block_label: f.block_label || "Block",
+        floor_no: f.floor_no,
+        label: f.label || `Floor ${f.floor_no}`,
+        drawing: await floorDrawingRef(f),
+        x_norm: f.x_norm ?? null,
+        y_norm: f.y_norm ?? null,
+        flats,
+      };
+    })
+  );
 
   return { site, floors };
 }
@@ -976,7 +1010,7 @@ export interface MarkupInput {
   y_norm: number;
 }
 
-export function createMarkup(input: MarkupInput): Markup {
+export async function createMarkup(input: MarkupInput): Promise<Markup> {
   const row: Markup = {
     id: id("mk"),
     type: input.type,
@@ -997,24 +1031,25 @@ export function createMarkup(input: MarkupInput): Markup {
     status: "open",
     created_at: now(),
   };
-  db.prepare(
+  await q.run(
     `INSERT INTO markups
        (id, type, site_id, floor_id, block_label, floor_label, scope_type, scope_id, scope_label, flat_label,
         heading, question, description, image_url, x_norm, y_norm, status, created_at)
      VALUES
        (@id, @type, @site_id, @floor_id, @block_label, @floor_label, @scope_type, @scope_id, @scope_label, @flat_label,
-        @heading, @question, @description, @image_url, @x_norm, @y_norm, @status, @created_at)`
-  ).run(row as unknown as Record<string, unknown>);
+        @heading, @question, @description, @image_url, @x_norm, @y_norm, @status, @created_at)`,
+    row as unknown as Record<string, unknown>
+  );
   return row;
 }
 
 /** List markups (optionally filtered), each joined to its drawing for display. */
-export function listMarkups(filter: {
+export async function listMarkups(filter: {
   type?: MarkupType;
   siteId?: string;
   floorId?: string;
   status?: MarkupStatus;
-}): MarkupWithDrawing[] {
+}): Promise<MarkupWithDrawing[]> {
   const where: string[] = [];
   const args: Record<string, unknown> = {};
   if (filter.type) (where.push("m.type = @type"), (args.type = filter.type));
@@ -1025,23 +1060,26 @@ export function listMarkups(filter: {
                LEFT JOIN sites s ON s.id = m.site_id
                ${where.length ? "WHERE " + where.join(" AND ") : ""}
                ORDER BY m.created_at DESC`;
-  const rows = db.prepare(sql).all(args) as (Markup & { site_name: string | null })[];
-  return rows.map((r) => ({ ...r, flat_label: resolveFlatLabel(r), drawing: drawingForFloor(r.floor_id) }));
+  const rows = await q.all<Markup & { site_name: string | null }>(sql, args);
+  return Promise.all(
+    rows.map(async (r) => ({ ...r, flat_label: await resolveFlatLabel(r), drawing: await drawingForFloor(r.floor_id) }))
+  );
 }
 
-export function getMarkup(markupId: string): MarkupWithDrawing | undefined {
-  const r = db
-    .prepare(`SELECT m.*, s.site_name AS site_name FROM markups m LEFT JOIN sites s ON s.id = m.site_id WHERE m.id = ?`)
-    .get(markupId) as (Markup & { site_name: string | null }) | undefined;
+export async function getMarkup(markupId: string): Promise<MarkupWithDrawing | undefined> {
+  const r = await q.get<Markup & { site_name: string | null }>(
+    `SELECT m.*, s.site_name AS site_name FROM markups m LEFT JOIN sites s ON s.id = m.site_id WHERE m.id = ?`,
+    [markupId]
+  );
   if (!r) return undefined;
-  return { ...r, flat_label: resolveFlatLabel(r), drawing: drawingForFloor(r.floor_id) };
+  return { ...r, flat_label: await resolveFlatLabel(r), drawing: await drawingForFloor(r.floor_id) };
 }
 
-export function updateMarkup(
+export async function updateMarkup(
   markupId: string,
   patch: Partial<Pick<Markup, "heading" | "question" | "description" | "status">>
-): Markup | undefined {
-  const cur = db.prepare(`SELECT * FROM markups WHERE id = ?`).get(markupId) as Markup | undefined;
+): Promise<Markup | undefined> {
+  const cur = await q.get<Markup>(`SELECT * FROM markups WHERE id = ?`, [markupId]);
   if (!cur) return undefined;
   const next: Markup = {
     ...cur,
@@ -1050,41 +1088,43 @@ export function updateMarkup(
     description: patch.description !== undefined ? patch.description : cur.description,
     status: patch.status ?? cur.status,
   };
-  db.prepare(
-    `UPDATE markups SET heading=@heading, question=@question, description=@description, status=@status WHERE id=@id`
-  ).run(next as unknown as Record<string, unknown>);
+  await q.run(
+    `UPDATE markups SET heading=@heading, question=@question, description=@description, status=@status WHERE id=@id`,
+    next as unknown as Record<string, unknown>
+  );
   return next;
 }
 
-export function deleteMarkup(markupId: string): boolean {
-  const cur = db.prepare(`SELECT image_url FROM markups WHERE id = ?`).get(markupId) as { image_url: string | null } | undefined;
+export async function deleteMarkup(markupId: string): Promise<boolean> {
+  const cur = await q.get<{ image_url: string | null }>(`SELECT image_url FROM markups WHERE id = ?`, [markupId]);
   if (!cur) return false;
-  db.prepare(`DELETE FROM markups WHERE id = ?`).run(markupId);
-  if (cur.image_url) deleteUpload(cur.image_url);
+  await q.run(`DELETE FROM markups WHERE id = ?`, [markupId]);
+  if (cur.image_url) await deleteUpload(cur.image_url);
   return true;
 }
 
 /** Resolve a floor's drawing reference (for rendering a markup's pin). */
-function drawingForFloor(floorId: string | null): DrawingRef | null {
+async function drawingForFloor(floorId: string | null): Promise<DrawingRef | null> {
   if (!floorId) return null;
-  const f = db.prepare(`SELECT * FROM floors WHERE id = ?`).get(floorId) as FloorRow | undefined;
+  const f = await q.get<FloorRow>(`SELECT * FROM floors WHERE id = ?`, [floorId]);
   return f ? floorDrawingRef(f) : null;
 }
 
 /** The flat a markup belongs to: the value stored at creation, else resolved from
  *  the room/flat the markup is scoped to (so markups made before flat_label
  *  existed still show their flat). */
-function resolveFlatLabel(m: Pick<Markup, "flat_label" | "scope_type" | "scope_id">): string | null {
+async function resolveFlatLabel(m: Pick<Markup, "flat_label" | "scope_type" | "scope_id">): Promise<string | null> {
   if (m.flat_label) return m.flat_label;
   if (!m.scope_id) return null;
   if (m.scope_type === "flat") {
-    const fl = db.prepare(`SELECT label FROM flats WHERE id = ?`).get(m.scope_id) as { label: string } | undefined;
+    const fl = await q.get<{ label: string }>(`SELECT label FROM flats WHERE id = ?`, [m.scope_id]);
     return fl?.label ?? null;
   }
   if (m.scope_type === "room") {
-    const r = db
-      .prepare(`SELECT fl.label AS label FROM rooms r JOIN flats fl ON fl.id = r.flat_id WHERE r.id = ?`)
-      .get(m.scope_id) as { label: string } | undefined;
+    const r = await q.get<{ label: string }>(
+      `SELECT fl.label AS label FROM rooms r JOIN flats fl ON fl.id = r.flat_id WHERE r.id = ?`,
+      [m.scope_id]
+    );
     return r?.label ?? null;
   }
   return null;

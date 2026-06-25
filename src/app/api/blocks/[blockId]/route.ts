@@ -6,12 +6,12 @@ export const runtime = "nodejs";
 
 export async function PATCH(req: NextRequest, { params }: { params: { blockId: string } }) {
   const body = await req.json().catch(() => ({}));
-  const updated = updateBlock(params.blockId, { name: body.name, label: body.label });
+  const updated = await updateBlock(params.blockId, { name: body.name, label: body.label });
   if (!updated) return error("Block not found", 404);
   return json(updated);
 }
 
 export async function DELETE(_req: NextRequest, { params }: { params: { blockId: string } }) {
-  if (!deleteBlock(params.blockId)) return error("Block not found", 404);
+  if (!(await deleteBlock(params.blockId))) return error("Block not found", 404);
   return json({ ok: true });
 }

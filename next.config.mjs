@@ -5,10 +5,13 @@ const nextConfig = {
   // and a Leaflet pan-after-unmount crash. The view-change code is also
   // hardened (effect-based, non-animated) so this isn't the only safeguard.
   reactStrictMode: false,
-  // better-sqlite3 is a native module; keep it external to the server bundle.
+  // Keep the server-only DB/storage SDKs out of the bundler. @libsql/client has
+  // an optional native dependency (`libsql`) that webpack shouldn't try to bundle;
+  // externalizing it (and the Supabase SDK) sidesteps that.
+  experimental: {
+    serverComponentsExternalPackages: ["@libsql/client", "@supabase/supabase-js"],
+  },
   webpack: (config) => {
-    config.externals = config.externals || [];
-    config.externals.push({ "better-sqlite3": "commonjs better-sqlite3" });
     // react-konva's node build optionally requires the native `canvas` module,
     // which we don't use (we render in the browser). Stub it out.
     config.resolve.alias = { ...config.resolve.alias, canvas: false };

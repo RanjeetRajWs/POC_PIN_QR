@@ -8,7 +8,7 @@ export const runtime = "nodejs";
 export async function GET(req: NextRequest) {
   const siteId = req.nextUrl.searchParams.get("siteId");
   if (!siteId) return error("siteId query param required");
-  return json(listDrawings(siteId));
+  return json(await listDrawings(siteId));
 }
 
 /**
@@ -29,7 +29,7 @@ export async function POST(req: NextRequest) {
   const docGroup = form.get("doc_group") ? String(form.get("doc_group")) : null;
   const docCategory = form.get("doc_category") ? String(form.get("doc_category")) : null;
 
-  if (!siteId || !getSite(siteId)) return error("Valid site_id required");
+  if (!siteId || !(await getSite(siteId))) return error("Valid site_id required");
   if (!label) return error("label required");
 
   const file = form.get("file");
@@ -54,7 +54,7 @@ export async function POST(req: NextRequest) {
     return error("file (or file_url for additional PDF pages) required");
   }
 
-  const drawing = createDrawing({
+  const drawing = await createDrawing({
     site_id: siteId,
     label,
     floor_no: Number.isFinite(floorNo) ? floorNo : 0,

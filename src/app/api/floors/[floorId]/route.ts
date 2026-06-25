@@ -11,11 +11,11 @@ export async function PATCH(req: NextRequest, { params }: { params: { floorId: s
   if (body.floor_no !== undefined) patch.floor_no = Number(body.floor_no);
   if (Number(body.x_norm) >= 0 && Number(body.x_norm) <= 1) patch.x_norm = Number(body.x_norm);
   if (Number(body.y_norm) >= 0 && Number(body.y_norm) <= 1) patch.y_norm = Number(body.y_norm);
-  if (!updateFloor(params.floorId, patch)) return error("Floor not found", 404);
+  if (!(await updateFloor(params.floorId, patch))) return error("Floor not found", 404);
   return json({ ok: true });
 }
 
 export async function DELETE(_req: NextRequest, { params }: { params: { floorId: string } }) {
-  if (!deleteFloor(params.floorId)) return error("Floor not found", 404);
+  if (!(await deleteFloor(params.floorId))) return error("Floor not found", 404);
   return json({ ok: true });
 }

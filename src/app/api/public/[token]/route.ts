@@ -9,15 +9,15 @@ export const runtime = "nodejs";
  * No login — this is the data the scan view renders after the demo PIN gate.
  */
 export async function GET(_req: NextRequest, { params }: { params: { token: string } }) {
-  const loc = getPublicLocation(params.token);
+  const loc = await getPublicLocation(params.token);
   if (!loc) return error("Location not found or link revoked", 404);
   return json(loc);
 }
 
 // Records a scan (spec §6 scan_count). Called once when the scan view loads.
 export async function POST(_req: NextRequest, { params }: { params: { token: string } }) {
-  const loc = getPublicLocation(params.token);
+  const loc = await getPublicLocation(params.token);
   if (!loc) return error("Location not found or link revoked", 404);
-  incrementScan(params.token);
+  await incrementScan(params.token);
   return json({ ok: true });
 }

@@ -7,7 +7,7 @@ export const runtime = "nodejs";
 // A "project" is a site (the wizard's step 1). GET lists them; POST creates one
 // with the wizard fields: name, address, construction start date.
 export async function GET() {
-  return json(listSites());
+  return json(await listSites());
 }
 
 export async function POST(req: NextRequest) {
@@ -15,7 +15,7 @@ export async function POST(req: NextRequest) {
   if (!body || typeof body.site_name !== "string" || !body.site_name.trim()) {
     return error("Project name is required");
   }
-  const site = createSite({
+  const site = await createSite({
     site_name: body.site_name.trim(),
     address: typeof body.address === "string" && body.address.trim() ? body.address.trim() : null,
     construction_start_date:

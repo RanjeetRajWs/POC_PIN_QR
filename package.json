@@ -10,8 +10,9 @@
     "lint": "next lint"
   },
   "dependencies": {
+    "@libsql/client": "^0.17.4",
+    "@supabase/supabase-js": "^2.108.2",
     "@types/leaflet": "^1.9.21",
-    "better-sqlite3": "^11.8.1",
     "konva": "^9.3.16",
     "leaflet": "^1.9.4",
     "next": "14.2.21",
@@ -23,7 +24,6 @@
     "react-leaflet": "^4.2.1"
   },
   "devDependencies": {
-    "@types/better-sqlite3": "^7.6.12",
     "@types/node": "^20.17.10",
     "@types/qrcode": "^1.5.5",
     "@types/react": "^18.3.18",

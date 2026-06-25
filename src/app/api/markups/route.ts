@@ -13,7 +13,7 @@ export async function GET(req: NextRequest) {
   const type = sp.get("type");
   const status = sp.get("status");
   return json(
-    listMarkups({
+    await listMarkups({
       type: isMarkupType(type) ? (type as MarkupType) : undefined,
       siteId: sp.get("siteId") || undefined,
       floorId: sp.get("floorId") || undefined,
@@ -31,7 +31,7 @@ export async function POST(req: NextRequest) {
   if (!isMarkupType(type)) return error("type must be one of rfi | snag | handover");
 
   const siteId = String(form.get("site_id") ?? "");
-  if (!siteId || !getSite(siteId)) return error("Valid site_id required");
+  if (!siteId || !(await getSite(siteId))) return error("Valid site_id required");
 
   const heading = String(form.get("heading") ?? "").trim();
   if (!heading) return error("heading required");
@@ -60,7 +60,7 @@ export async function POST(req: NextRequest) {
   const scopeRaw = str("scope_type");
   const scopeType = scopeRaw === "flat" || scopeRaw === "room" || scopeRaw === "floor" ? scopeRaw : null;
 
-  const markup = createMarkup({
+  const markup = await createMarkup({
     type: type as MarkupType,
     site_id: siteId,
     floor_id: str("floor_id"),

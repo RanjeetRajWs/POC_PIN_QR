@@ -5,7 +5,7 @@ import { json, error } from "@/lib/http";
 export const runtime = "nodejs";
 
 export async function GET(_req: NextRequest, { params }: { params: { pinId: string } }) {
-  const pin = getPinWithQr(params.pinId);
+  const pin = await getPinWithQr(params.pinId);
   if (!pin) return error("Pin not found", 404);
   return json(pin);
 }
@@ -26,12 +26,12 @@ export async function PATCH(req: NextRequest, { params }: { params: { pinId: str
   for (const k of allowed) {
     if (body[k] !== undefined) patch[k] = body[k];
   }
-  const updated = updatePin(params.pinId, patch);
+  const updated = await updatePin(params.pinId, patch);
   if (!updated) return error("Pin not found", 404);
   return json(updated);
 }
 
 export async function DELETE(_req: NextRequest, { params }: { params: { pinId: string } }) {
-  deletePin(params.pinId);
+  await deletePin(params.pinId);
   return json({ ok: true });
 }

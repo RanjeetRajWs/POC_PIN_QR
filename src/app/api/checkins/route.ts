@@ -11,7 +11,7 @@ export async function POST(req: NextRequest) {
   if (!siteId) return error("site_id required");
   const name = typeof body.name === "string" ? body.name : null;
   try {
-    return json(createCheckIn(siteId, name), 201);
+    return json(await createCheckIn(siteId, name), 201);
   } catch (e) {
     return error((e as Error).message);
   }

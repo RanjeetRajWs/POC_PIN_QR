@@ -1,244 +1,265 @@
-import Database from "better-sqlite3";
-import path from "node:path";
-import fs from "node:fs";
+import { createClient, type Client, type InArgs, type ResultSet } from "@libsql/client";
 import crypto from "node:crypto";
 
 // ---------------------------------------------------------------------------
-// SQLite-backed data layer implementing the relational model from spec §6.
-// SQLite (single file) stands in for the recommended hosted PostgreSQL so the
-// POC runs with zero setup; the schema mirrors the spec entities 1:1.
+// libSQL (Turso) data layer. Replaces the local better-sqlite3 file so the app
+// can run on ephemeral/serverless hosts (Render free tier, Netlify, Vercel)
+// with a hosted, persistent database. The schema mirrors the spec entities 1:1
+// and is identical to the previous SQLite schema — Turso *is* SQLite, so the
+// SQL in repo.ts is unchanged; only the call style becomes async.
+//
+// `q.all/get/run` mimic better-sqlite3's prepare().all()/.get()/.run() shape:
+//   - an array  → positional `?` parameters
+//   - an object → named `@name` / `:name` / `$name` parameters (extra keys are
+//                 ignored, matching better-sqlite3, so passing a whole row works)
 // ---------------------------------------------------------------------------
 
-const DATA_DIR = path.resolve(process.cwd(), process.env.DATA_DIR || "data");
-if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+// Reuse one client + one schema-init promise across hot reloads / lambda warm starts.
+const globalForDb = globalThis as unknown as { __sqaClient?: Client; __sqaInit?: Promise<void> };
 
-// Reuse one connection across Next.js hot reloads in dev.
-const globalForDb = globalThis as unknown as { __sqaDb?: Database.Database };
-
-function init(): Database.Database {
-  const db = new Database(path.join(DATA_DIR, "app.db"));
-  db.pragma("journal_mode = WAL");
-  db.pragma("foreign_keys = ON");
-
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS sites (
-      id                      TEXT PRIMARY KEY,
-      site_name               TEXT NOT NULL,
-      address                 TEXT,
-      lat                     REAL,
-      lng                     REAL,
-      construction_start_date TEXT,
-      created_by              TEXT,
-      created_at              TEXT NOT NULL
+/** Lazily create the libSQL client. Deferred (not at import) so `next build`
+ *  can import route modules without the env vars present — the error only
+ *  surfaces at request time if the database isn't configured. */
+export function getClient(): Client {
+  if (globalForDb.__sqaClient) return globalForDb.__sqaClient;
+  const url = process.env.TURSO_DATABASE_URL;
+  if (!url) {
+    throw new Error(
+      "TURSO_DATABASE_URL is not set. Create a Turso database and set TURSO_DATABASE_URL " +
+        "(libsql://...) and TURSO_AUTH_TOKEN in your environment."
     );
+  }
+  globalForDb.__sqaClient = createClient({ url, authToken: process.env.TURSO_AUTH_TOKEN });
+  return globalForDb.__sqaClient;
+}
 
-    -- A block == a building within a site (spec extension: multi-block projects).
-    CREATE TABLE IF NOT EXISTS blocks (
-      id          TEXT PRIMARY KEY,
-      site_id     TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
-      name        TEXT NOT NULL,             -- short code, e.g. "A"
-      label       TEXT NOT NULL,             -- display, e.g. "Block A"
-      sort_order  INTEGER NOT NULL DEFAULT 0,
-      drawing_id  TEXT REFERENCES drawings(id) ON DELETE SET NULL,
-      created_at  TEXT NOT NULL
-    );
+const SCHEMA = `
+  CREATE TABLE IF NOT EXISTS sites (
+    id                      TEXT PRIMARY KEY,
+    site_name               TEXT NOT NULL,
+    address                 TEXT,
+    lat                     REAL,
+    lng                     REAL,
+    construction_start_date TEXT,
+    created_by              TEXT,
+    created_at              TEXT NOT NULL
+  );
 
-    CREATE TABLE IF NOT EXISTS floors (
-      id        TEXT PRIMARY KEY,
-      site_id   TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
-      block_id  TEXT REFERENCES blocks(id) ON DELETE CASCADE,
-      floor_no  INTEGER NOT NULL,
-      label     TEXT,
-      drawing_id TEXT REFERENCES drawings(id) ON DELETE SET NULL,
-      page_no   INTEGER NOT NULL DEFAULT 1
-      -- floors are unique per block; legacy rows have NULL block_id (each kept
-      -- distinct by SELECT-before-INSERT in ensureFloor).
-    );
+  -- A block == a building within a site (spec extension: multi-block projects).
+  CREATE TABLE IF NOT EXISTS blocks (
+    id          TEXT PRIMARY KEY,
+    site_id     TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+    name        TEXT NOT NULL,
+    label       TEXT NOT NULL,
+    sort_order  INTEGER NOT NULL DEFAULT 0,
+    drawing_id  TEXT REFERENCES drawings(id) ON DELETE SET NULL,
+    created_at  TEXT NOT NULL
+  );
 
-    -- A flat/unit on a floor, auto-extracted from the block drawing (reviewable).
-    CREATE TABLE IF NOT EXISTS flats (
-      id          TEXT PRIMARY KEY,
-      floor_id    TEXT NOT NULL REFERENCES floors(id) ON DELETE CASCADE,
-      flat_no     TEXT NOT NULL,             -- "03"
-      label       TEXT NOT NULL,             -- "A-103"
-      unit_type   TEXT,                      -- "2B 3P"
-      area        TEXT,                      -- "44.44 m²"
-      x_norm      REAL,
-      y_norm      REAL,
-      sort_order  INTEGER NOT NULL DEFAULT 0,
-      created_at  TEXT NOT NULL
-    );
+  CREATE TABLE IF NOT EXISTS floors (
+    id        TEXT PRIMARY KEY,
+    site_id   TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+    block_id  TEXT REFERENCES blocks(id) ON DELETE CASCADE,
+    floor_no  INTEGER NOT NULL,
+    label     TEXT,
+    drawing_id TEXT REFERENCES drawings(id) ON DELETE SET NULL,
+    page_no   INTEGER NOT NULL DEFAULT 1
+  );
 
-    -- A room within a flat, auto-extracted from positioned room labels.
-    CREATE TABLE IF NOT EXISTS rooms (
-      id          TEXT PRIMARY KEY,
-      flat_id     TEXT NOT NULL REFERENCES flats(id) ON DELETE CASCADE,
-      name        TEXT NOT NULL,             -- "Bedroom 1"
-      area        TEXT,
-      x_norm      REAL,
-      y_norm      REAL,
-      sort_order  INTEGER NOT NULL DEFAULT 0,
-      created_at  TEXT NOT NULL
-    );
+  CREATE TABLE IF NOT EXISTS flats (
+    id          TEXT PRIMARY KEY,
+    floor_id    TEXT NOT NULL REFERENCES floors(id) ON DELETE CASCADE,
+    flat_no     TEXT NOT NULL,
+    label       TEXT NOT NULL,
+    unit_type   TEXT,
+    area        TEXT,
+    x_norm      REAL,
+    y_norm      REAL,
+    sort_order  INTEGER NOT NULL DEFAULT 0,
+    created_at  TEXT NOT NULL
+  );
 
-    CREATE TABLE IF NOT EXISTS drawings (
-      id             TEXT PRIMARY KEY,
-      site_id        TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
-      floor_id       TEXT REFERENCES floors(id) ON DELETE SET NULL,
-      label          TEXT NOT NULL,
-      floor_no       INTEGER NOT NULL DEFAULT 0,
-      file_type      TEXT NOT NULL,      -- 'pdf' | 'image'
-      file_url       TEXT NOT NULL,
-      page_no        INTEGER NOT NULL DEFAULT 1,
-      has_text_layer INTEGER NOT NULL DEFAULT 0,
-      sort_order     INTEGER NOT NULL DEFAULT 0,
-      floor_span     INTEGER NOT NULL DEFAULT 1,  -- one drawing can represent N identical floors
-      created_at     TEXT NOT NULL
-    );
+  CREATE TABLE IF NOT EXISTS rooms (
+    id          TEXT PRIMARY KEY,
+    flat_id     TEXT NOT NULL REFERENCES flats(id) ON DELETE CASCADE,
+    name        TEXT NOT NULL,
+    area        TEXT,
+    x_norm      REAL,
+    y_norm      REAL,
+    sort_order  INTEGER NOT NULL DEFAULT 0,
+    created_at  TEXT NOT NULL
+  );
 
-    CREATE TABLE IF NOT EXISTS pins (
-      id            TEXT PRIMARY KEY,
-      drawing_id    TEXT NOT NULL REFERENCES drawings(id) ON DELETE CASCADE,
-      x_norm        REAL NOT NULL,       -- 0..1 relative to drawing (spec §6 note)
-      y_norm        REAL NOT NULL,
-      site_location TEXT,
-      site_name     TEXT,
-      floor_no      TEXT,
-      flat_no       TEXT,
-      room_name     TEXT,
-      extra_json    TEXT,
-      created_at    TEXT NOT NULL
-    );
+  CREATE TABLE IF NOT EXISTS drawings (
+    id             TEXT PRIMARY KEY,
+    site_id        TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+    floor_id       TEXT REFERENCES floors(id) ON DELETE SET NULL,
+    label          TEXT NOT NULL,
+    floor_no       INTEGER NOT NULL DEFAULT 0,
+    file_type      TEXT NOT NULL,
+    file_url       TEXT NOT NULL,
+    page_no        INTEGER NOT NULL DEFAULT 1,
+    has_text_layer INTEGER NOT NULL DEFAULT 0,
+    sort_order     INTEGER NOT NULL DEFAULT 0,
+    floor_span     INTEGER NOT NULL DEFAULT 1,
+    created_at     TEXT NOT NULL
+  );
 
-    CREATE TABLE IF NOT EXISTS qr_codes (
-      id           TEXT PRIMARY KEY,
-      location_id  TEXT NOT NULL UNIQUE REFERENCES pins(id) ON DELETE CASCADE,
-      public_token TEXT NOT NULL UNIQUE,
-      target_url   TEXT,
-      status       TEXT NOT NULL DEFAULT 'active',  -- 'active' | 'revoked'
-      scan_count   INTEGER NOT NULL DEFAULT 0,
-      created_at   TEXT NOT NULL
-    );
+  CREATE TABLE IF NOT EXISTS pins (
+    id            TEXT PRIMARY KEY,
+    drawing_id    TEXT NOT NULL REFERENCES drawings(id) ON DELETE CASCADE,
+    x_norm        REAL NOT NULL,
+    y_norm        REAL NOT NULL,
+    site_location TEXT,
+    site_name     TEXT,
+    floor_no      TEXT,
+    flat_no       TEXT,
+    room_name     TEXT,
+    extra_json    TEXT,
+    created_at    TEXT NOT NULL
+  );
 
-    -- Hierarchical barcodes: one per selected node (site/block/floor/flat/room).
-    -- Separate from qr_codes (which is pin-bound) so any tree node can own a code.
-    CREATE TABLE IF NOT EXISTS barcodes (
-      id           TEXT PRIMARY KEY,
-      target_type  TEXT NOT NULL,            -- 'site'|'block'|'floor'|'flat'|'room'
-      target_id    TEXT NOT NULL,
-      label        TEXT NOT NULL,            -- human label printed on the barcode
-      public_token TEXT NOT NULL UNIQUE,
-      target_url   TEXT,
-      status       TEXT NOT NULL DEFAULT 'active',
-      scan_count   INTEGER NOT NULL DEFAULT 0,
-      created_at   TEXT NOT NULL,
-      UNIQUE (target_type, target_id)
-    );
+  CREATE TABLE IF NOT EXISTS qr_codes (
+    id           TEXT PRIMARY KEY,
+    location_id  TEXT NOT NULL UNIQUE REFERENCES pins(id) ON DELETE CASCADE,
+    public_token TEXT NOT NULL UNIQUE,
+    target_url   TEXT,
+    status       TEXT NOT NULL DEFAULT 'active',
+    scan_count   INTEGER NOT NULL DEFAULT 0,
+    created_at   TEXT NOT NULL
+  );
 
-    -- Site annotations dropped on a drawing: RFIs, Snags, Handover items. One
-    -- unified table (they share heading/description/image/pin); 'question' is
-    -- RFI-only. The pin is scoped to a floor and optionally a flat/room so it can
-    -- be constrained to that area.
-    CREATE TABLE IF NOT EXISTS markups (
-      id          TEXT PRIMARY KEY,
-      type        TEXT NOT NULL,            -- 'rfi' | 'snag' | 'handover'
-      site_id     TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
-      floor_id    TEXT REFERENCES floors(id) ON DELETE SET NULL,
-      block_label TEXT,
-      floor_label TEXT,
-      scope_type  TEXT,                     -- 'floor' | 'flat' | 'room'
-      scope_id    TEXT,
-      scope_label TEXT,
-      flat_label  TEXT,                     -- the flat a room-scoped markup is in
-      heading     TEXT NOT NULL,
-      question    TEXT,                     -- RFI only
-      description TEXT,
-      image_url   TEXT,
-      x_norm      REAL NOT NULL,            -- 0..1 relative to the drawing
-      y_norm      REAL NOT NULL,
-      status      TEXT NOT NULL DEFAULT 'open',  -- 'open' | 'closed'
-      created_at  TEXT NOT NULL
-    );
+  CREATE TABLE IF NOT EXISTS barcodes (
+    id           TEXT PRIMARY KEY,
+    target_type  TEXT NOT NULL,
+    target_id    TEXT NOT NULL,
+    label        TEXT NOT NULL,
+    public_token TEXT NOT NULL UNIQUE,
+    target_url   TEXT,
+    status       TEXT NOT NULL DEFAULT 'active',
+    scan_count   INTEGER NOT NULL DEFAULT 0,
+    created_at   TEXT NOT NULL,
+    UNIQUE (target_type, target_id)
+  );
 
-    -- Site check-ins: scanning a building barcode lets anyone "check in" (site
-    -- attendance). One row per check-in.
-    CREATE TABLE IF NOT EXISTS check_ins (
-      id          TEXT PRIMARY KEY,
-      site_id     TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
-      name        TEXT,
-      created_at  TEXT NOT NULL
-    );
-  `);
+  CREATE TABLE IF NOT EXISTS markups (
+    id          TEXT PRIMARY KEY,
+    type        TEXT NOT NULL,
+    site_id     TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+    floor_id    TEXT REFERENCES floors(id) ON DELETE SET NULL,
+    block_label TEXT,
+    floor_label TEXT,
+    scope_type  TEXT,
+    scope_id    TEXT,
+    scope_label TEXT,
+    flat_label  TEXT,
+    heading     TEXT NOT NULL,
+    question    TEXT,
+    description TEXT,
+    image_url   TEXT,
+    x_norm      REAL NOT NULL,
+    y_norm      REAL NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'open',
+    created_at  TEXT NOT NULL
+  );
 
-  // Lightweight migrations for DBs created before a column existed.
-  const cols = (table: string) =>
-    (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
-  const addCol = (table: string, col: string, decl: string) => {
-    if (cols(table).includes(col)) return;
+  CREATE TABLE IF NOT EXISTS check_ins (
+    id          TEXT PRIMARY KEY,
+    site_id     TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+    name        TEXT,
+    created_at  TEXT NOT NULL
+  );
+`;
+
+async function migrate(): Promise<void> {
+  const client = getClient();
+  await client.executeMultiple(SCHEMA);
+
+  // Lightweight migrations for DBs created before a column existed. On a fresh
+  // Turso DB most of these no-op (the columns above already include them), but
+  // a few columns live only here (added after the original schema shipped).
+  const cols = async (table: string): Promise<string[]> =>
+    (await client.execute(`PRAGMA table_info(${table})`)).rows.map((r) => String(r.name));
+  const addCol = async (table: string, col: string, decl: string): Promise<void> => {
+    if ((await cols(table)).includes(col)) return;
     try {
-      db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${decl}`);
+      await client.execute(`ALTER TABLE ${table} ADD COLUMN ${col} ${decl}`);
     } catch (e) {
-      // Parallel processes (e.g. Next build workers sharing one DB file) can race
-      // to add the same column; the loser's "duplicate column" error is harmless.
       if (!String((e as Error).message).toLowerCase().includes("duplicate column")) throw e;
     }
   };
 
-  // A flat's manually-drawn footprint polygon (JSON [{x,y}], normalised 0..1) —
-  // the exact, admin-defined boundary used for highlights + pin constraints.
-  addCol("flats", "boundary", "TEXT");
-
-  addCol("drawings", "floor_span", "INTEGER NOT NULL DEFAULT 1");
-  // Document-library fields: category (Existing/Proposed taxonomy), supersede
-  // flag, and an optional expiry date — the building's filing system.
-  addCol("drawings", "doc_group", "TEXT");          // 'existing' | 'proposed' | NULL
-  addCol("drawings", "doc_category", "TEXT");        // e.g. 'RCP Plans'
-  addCol("drawings", "superseded", "INTEGER NOT NULL DEFAULT 0");
-  addCol("drawings", "expiry_date", "TEXT");
-  addCol("sites", "construction_start_date", "TEXT");
-  addCol("floors", "block_id", "TEXT");
-  addCol("floors", "drawing_id", "TEXT");
-  addCol("floors", "page_no", "INTEGER NOT NULL DEFAULT 1");
-  // Optional manual pin for a floor (a "you are here" point set in the wizard).
-  addCol("floors", "x_norm", "REAL");
-  addCol("floors", "y_norm", "REAL");
-  // The flat a markup belongs to (so a room-scoped markup also shows its flat).
-  addCol("markups", "flat_label", "TEXT");
-
-  // Drop the legacy UNIQUE(site_id, floor_no) on floors so each block can own a
-  // floor with the same number (Block A floor 1 + Block B floor 1). Rebuild the
-  // table once if that old unique index is still present.
-  const floorIdx = db.prepare(`PRAGMA index_list(floors)`).all() as { name: string; unique: number }[];
-  const hasSiteFloorUnique = floorIdx.some((ix) => {
-    if (!ix.unique) return false;
-    const info = db.prepare(`PRAGMA index_info(${ix.name})`).all() as { name: string }[];
-    return info.map((c) => c.name).sort().join(",") === "floor_no,site_id";
-  });
-  if (hasSiteFloorUnique) {
-    db.pragma("foreign_keys = OFF");
-    db.exec(`
-      CREATE TABLE floors_new (
-        id        TEXT PRIMARY KEY,
-        site_id   TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
-        block_id  TEXT REFERENCES blocks(id) ON DELETE CASCADE,
-        floor_no  INTEGER NOT NULL,
-        label     TEXT,
-        drawing_id TEXT REFERENCES drawings(id) ON DELETE SET NULL,
-        page_no   INTEGER NOT NULL DEFAULT 1
-      );
-      INSERT INTO floors_new (id, site_id, block_id, floor_no, label, drawing_id, page_no)
-        SELECT id, site_id, block_id, floor_no, label, drawing_id, page_no FROM floors;
-      DROP TABLE floors;
-      ALTER TABLE floors_new RENAME TO floors;
-    `);
-    db.pragma("foreign_keys = ON");
-  }
-
-  return db;
+  await addCol("flats", "boundary", "TEXT");
+  await addCol("drawings", "floor_span", "INTEGER NOT NULL DEFAULT 1");
+  await addCol("drawings", "doc_group", "TEXT");
+  await addCol("drawings", "doc_category", "TEXT");
+  await addCol("drawings", "superseded", "INTEGER NOT NULL DEFAULT 0");
+  await addCol("drawings", "expiry_date", "TEXT");
+  await addCol("sites", "construction_start_date", "TEXT");
+  await addCol("floors", "block_id", "TEXT");
+  await addCol("floors", "drawing_id", "TEXT");
+  await addCol("floors", "page_no", "INTEGER NOT NULL DEFAULT 1");
+  await addCol("floors", "x_norm", "REAL");
+  await addCol("floors", "y_norm", "REAL");
+  await addCol("markups", "flat_label", "TEXT");
 }
 
-export const db: Database.Database = globalForDb.__sqaDb ?? init();
-if (process.env.NODE_ENV !== "production") globalForDb.__sqaDb = db;
+export function ensureSchema(): Promise<void> {
+  if (!globalForDb.__sqaInit) globalForDb.__sqaInit = migrate();
+  return globalForDb.__sqaInit;
+}
+
+// ---------------------------------------------------------------------------
+// Query shim — better-sqlite3-shaped helpers over the async libSQL client.
+// ---------------------------------------------------------------------------
+
+// `object` (not Record<string, unknown>) so plain `interface` types — Site,
+// Drawing, … — are accepted (interfaces lack an implicit index signature).
+type Params = unknown[] | object | undefined;
+
+const norm = (v: unknown): unknown => (v === undefined ? null : v);
+
+/** Pick only the params referenced in the SQL (so passing a whole row, with
+ *  extra keys, works just like better-sqlite3's named-parameter binding). */
+function namedArgs(sql: string, obj: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const m of sql.matchAll(/[@:$]([a-zA-Z_][a-zA-Z0-9_]*)/g)) {
+    const name = m[1];
+    if (!(name in out)) out[name] = norm(obj[name]);
+  }
+  return out;
+}
+
+async function exec(sql: string, params?: Params): Promise<ResultSet> {
+  await ensureSchema();
+  let args: InArgs;
+  if (params === undefined) args = [];
+  else if (Array.isArray(params)) args = params.map(norm) as InArgs;
+  else args = namedArgs(sql, params as Record<string, unknown>) as InArgs;
+  return getClient().execute({ sql, args });
+}
+
+/** Convert a libSQL Row into a plain object keyed by column name. */
+function plain(rs: ResultSet, row: ResultSet["rows"][number]): Record<string, unknown> {
+  const o: Record<string, unknown> = {};
+  rs.columns.forEach((c, i) => (o[c] = row[i]));
+  return o;
+}
+
+export const q = {
+  async all<T = Record<string, unknown>>(sql: string, params?: Params): Promise<T[]> {
+    const rs = await exec(sql, params);
+    return rs.rows.map((r) => plain(rs, r)) as T[];
+  },
+  async get<T = Record<string, unknown>>(sql: string, params?: Params): Promise<T | undefined> {
+    const rs = await exec(sql, params);
+    return rs.rows.length ? (plain(rs, rs.rows[0]) as T) : undefined;
+  },
+  async run(sql: string, params?: Params): Promise<{ changes: number; lastInsertRowid: bigint | undefined }> {
+    const rs = await exec(sql, params);
+    return { changes: rs.rowsAffected, lastInsertRowid: rs.lastInsertRowid };
+  },
+};
 
 export function id(prefix: string): string {
   return `${prefix}_${crypto.randomBytes(8).toString("hex")}`;

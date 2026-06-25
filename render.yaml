@@ -1,26 +1,30 @@
-# Render Blueprint — Spatial QR & Wayfinding (Next.js + SQLite + local uploads)
-# Web Service (long-lived Node process) with a persistent disk so the SQLite DB
-# and uploaded files survive restarts/deploys. Requires a paid plan (disks are
-# not available on the free tier).
+# Render Blueprint — Spatial QR & Wayfinding (Next.js)
+# State now lives off-box: Turso (libSQL) for the database, Supabase Storage for
+# uploads. So no persistent disk is required and this runs on the FREE plan.
+# (Free web services sleep after ~15 min idle; the data survives because it's
+# external — only the first request after a sleep is slow.)
 services:
   - type: web
     name: spatial-qr-wayfinding
     runtime: node
-    plan: starter # persistent disks require a paid plan (not the free tier)
+    plan: free
     buildCommand: npm install && npm run build
     startCommand: npm run start
     envVars:
       - key: NODE_VERSION
         value: "20"
-      # Point the SQLite DB + uploads/ at the mounted disk below. Both db.ts and
-      # storage.ts read DATA_DIR and create the dir if missing — no code change.
-      - key: DATA_DIR
-        value: /var/data
-      # Set this to your real Render URL so generated QR/barcode links are
-      # absolute. Update after the first deploy gives you the hostname.
+      # Set this to your real Render URL after the first deploy so QR/barcode
+      # links are absolute (e.g. https://spatial-qr-wayfinding.onrender.com).
       - key: NEXT_PUBLIC_BASE_URL
-        value: https://spatial-qr-wayfinding.onrender.com
-    disk:
-      name: app-data
-      mountPath: /var/data # app.db + uploads/ persist here across deploys
-      sizeGB: 1
+        sync: false
+      # Secrets — set these in the Render dashboard (Environment), not in git.
+      - key: TURSO_DATABASE_URL
+        sync: false
+      - key: TURSO_AUTH_TOKEN
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SUPABASE_BUCKET
+        value: uploads

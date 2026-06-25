@@ -10,16 +10,16 @@ export const runtime = "nodejs";
  *  - legacy pin token → the existing pin location payload
  */
 export async function GET(_req: NextRequest, { params }: { params: { token: string } }) {
-  const result = resolveScan(params.token);
+  const result = await resolveScan(params.token);
   if (!result) return error("Not found or revoked", 404);
   return json(result);
 }
 
 // Record a scan (barcode or legacy pin).
 export async function POST(_req: NextRequest, { params }: { params: { token: string } }) {
-  const result = resolveScan(params.token);
+  const result = await resolveScan(params.token);
   if (!result) return error("Not found or revoked", 404);
-  if (result.kind === "barcode") incrementBarcodeScan(params.token);
-  else incrementScan(params.token);
+  if (result.kind === "barcode") await incrementBarcodeScan(params.token);
+  else await incrementScan(params.token);
   return json({ ok: true });
 }

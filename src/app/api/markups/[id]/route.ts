@@ -5,7 +5,7 @@ import { json, error } from "@/lib/http";
 export const runtime = "nodejs";
 
 export async function GET(_req: NextRequest, { params }: { params: { id: string } }) {
-  const m = getMarkup(params.id);
+  const m = await getMarkup(params.id);
   if (!m) return error("Markup not found", 404);
   return json(m);
 }
@@ -16,7 +16,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   if (body.status !== undefined && body.status !== "open" && body.status !== "closed") {
     return error("status must be open | closed");
   }
-  const updated = updateMarkup(params.id, {
+  const updated = await updateMarkup(params.id, {
     heading: typeof body.heading === "string" ? body.heading.trim() : undefined,
     question: typeof body.question === "string" ? body.question : undefined,
     description: typeof body.description === "string" ? body.description : undefined,
@@ -27,6 +27,6 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
 }
 
 export async function DELETE(_req: NextRequest, { params }: { params: { id: string } }) {
-  if (!deleteMarkup(params.id)) return error("Markup not found", 404);
+  if (!(await deleteMarkup(params.id))) return error("Markup not found", 404);
   return json({ ok: true });
 }
