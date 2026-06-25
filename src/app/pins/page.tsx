@@ -472,6 +472,7 @@ function PinsInner() {
           type={createType}
           drawing={floor.drawing}
           context={createContext}
+          flats={floor.flats}
           onClose={() => setCreateType(null)}
           onCreated={(m) => {
             setCreateType(null);

@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import DrawingViewer, { type ViewerDrawing, type ViewerHighlight } from "@/components/DrawingViewer";
 import type { ProjectTree, BarcodeTargetType } from "@/lib/types";
 import Icon from "@/components/Icon";
@@ -58,6 +59,28 @@ export default function PinPreviewModal({
   title: string;
   onClose: () => void;
 }) {
+  // Replace each flat's point with its real A-AREA footprint polygon (same exact
+  // outline used on the scan + pins views), so the preview matches reality.
+  const [hls, setHls] = useState<ViewerHighlight[]>(highlights);
+  useEffect(() => {
+    setHls(highlights);
+    if (drawing.file_type !== "pdf") return;
+    let cancelled = false;
+    (async () => {
+      const { extractFloorRegions } = await import("@/lib/floorRegions");
+      const flatSeeds = highlights
+        .filter((h) => h.variant === "flat" && h.id)
+        .map((h) => ({ id: h.id!, x_norm: h.x_norm, y_norm: h.y_norm }));
+      if (!flatSeeds.length) return;
+      const polys = await extractFloorRegions(drawing, flatSeeds, "flat");
+      if (cancelled) return;
+      setHls(highlights.map((h) => (h.id && polys.get(h.id) ? { ...h, polygon: polys.get(h.id)! } : h)));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [drawing, highlights]);
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal markup-modal" onClick={(e) => e.stopPropagation()}>
@@ -72,7 +95,7 @@ export default function PinPreviewModal({
               : "No auto-detected pin for this section — switch to Manual Pin to place one."}
           </p>
           <div className="markup-canvas" style={{ padding: 0, maxHeight: "62vh" }}>
-            <DrawingViewer drawing={drawing} highlights={highlights} showLayerToggle={false} annotateAll labelMode="always" />
+            <DrawingViewer drawing={drawing} highlights={hls} showLayerToggle={false} annotateAll labelMode="always" />
           </div>
         </div>
       </div>

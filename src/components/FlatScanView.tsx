@@ -180,6 +180,7 @@ export default function FlatScanView({ scan }: { scan: BarcodeScan }) {
           type={markup}
           drawing={targetFloor.drawing}
           context={markupContext}
+          flats={targetFloor.flats}
           onClose={() => setMarkup(null)}
           onCreated={(m) => {
             setMarkup(null);

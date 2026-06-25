@@ -4,8 +4,16 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { MARKUP_META } from "@/lib/markups";
 import type { Markup, MarkupType } from "@/lib/types";
-import DrawingViewer, { type ViewerDrawing } from "@/components/DrawingViewer";
+import DrawingViewer, { type ViewerDrawing, type ViewerHighlight } from "@/components/DrawingViewer";
 import Icon from "@/components/Icon";
+
+export interface MarkupFlat {
+  id: string;
+  label: string;
+  x_norm: number | null;
+  y_norm: number | null;
+  boundary?: { x: number; y: number }[] | null;
+}
 
 function pointInPoly(x: number, y: number, poly: { x: number; y: number }[]): boolean {
   let inside = false;
@@ -42,12 +50,15 @@ export default function MarkupModal({
   type,
   drawing,
   context,
+  flats = [],
   onClose,
   onCreated,
 }: {
   type: MarkupType;
   drawing: ViewerDrawing;
   context: MarkupContext;
+  /** Every flat on this floor — outlined on the plan (the scoped one emphasised). */
+  flats?: MarkupFlat[];
   onClose: () => void;
   onCreated: (m: Markup) => void;
 }) {
@@ -79,6 +90,44 @@ export default function MarkupModal({
         return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
       })()
     : context.region ?? null;
+
+  // Outline every flat on the floor (its accurate A-AREA footprint), the scoped
+  // one emphasised — so the creation plan matches the scan / pins views.
+  const [flatHls, setFlatHls] = useState<ViewerHighlight[]>([]);
+  useEffect(() => {
+    if (!flats.length || drawing.file_type !== "pdf") {
+      setFlatHls([]);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      const { extractFloorRegions } = await import("@/lib/floorRegions");
+      const seeds = flats
+        .filter((f) => !f.boundary && f.x_norm != null && f.y_norm != null)
+        .map((f) => ({ id: `flat:${f.id}`, x_norm: f.x_norm!, y_norm: f.y_norm! }));
+      const polys = seeds.length
+        ? await extractFloorRegions({ file_url: drawing.file_url, file_type: drawing.file_type, page_no: drawing.page_no }, seeds, "flat")
+        : new Map();
+      if (cancelled) return;
+      setFlatHls(
+        flats
+          .filter((f) => f.x_norm != null && f.y_norm != null)
+          .map((f) => ({
+            id: `flat:${f.id}`,
+            x_norm: f.x_norm!,
+            y_norm: f.y_norm!,
+            label: f.label,
+            variant: "flat" as const,
+            selected: context.scope_id === f.id,
+            polygon: f.boundary ?? polys.get(`flat:${f.id}`) ?? undefined,
+          }))
+      );
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [flats, drawing.file_url, drawing.page_no, context.scope_id]);
 
   useEffect(() => {
     if (!image) {
@@ -248,6 +297,8 @@ export default function MarkupModal({
               drawing={drawing}
               showLayerToggle={false}
               focus={focusRegion}
+              highlights={flatHls}
+              labelMode="always"
               placement={{
                 active: true,
                 color: meta.color,
