@@ -1,0 +1,26 @@
+# Render Blueprint — Spatial QR & Wayfinding (Next.js + SQLite + local uploads)
+# Web Service (long-lived Node process) with a persistent disk so the SQLite DB
+# and uploaded files survive restarts/deploys. Requires a paid plan (disks are
+# not available on the free tier).
+services:
+  - type: web
+    name: spatial-qr-wayfinding
+    runtime: node
+    plan: starter # persistent disks require a paid plan (not the free tier)
+    buildCommand: npm install && npm run build
+    startCommand: npm run start
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      # Point the SQLite DB + uploads/ at the mounted disk below. Both db.ts and
+      # storage.ts read DATA_DIR and create the dir if missing — no code change.
+      - key: DATA_DIR
+        value: /var/data
+      # Set this to your real Render URL so generated QR/barcode links are
+      # absolute. Update after the first deploy gives you the hostname.
+      - key: NEXT_PUBLIC_BASE_URL
+        value: https://spatial-qr-wayfinding.onrender.com
+    disk:
+      name: app-data
+      mountPath: /var/data # app.db + uploads/ persist here across deploys
+      sizeGB: 1
