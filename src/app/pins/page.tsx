@@ -193,7 +193,9 @@ function PinsInner() {
     label: e.label,
     variant: e.kind,
     selected: e.key === selectedKey,
-    region: e.region,
+    // The accurate A-AREA polygon is the real outline; until it loads show a small
+    // box at the unit's centre (never the wide bbox that spilled into the lobby).
+    region: polys.get(e.key) ? undefined : boxAround(e.x_norm, e.y_norm, e.kind === "room" ? 0.03 : 0.045),
     polygon: polys.get(e.key) ?? undefined,
   }));
 
@@ -202,9 +204,12 @@ function PinsInner() {
   const shownHighlights = selected ? allHighlights.filter((h) => h.id === selectedKey) : allHighlights;
   const floorsWithDrawing = pins?.floors.filter((f) => f.drawing) ?? [];
 
-  // Click a flat (here or from the Flat Folder) → zoom the drawing into it.
+  // Click a flat (here or from the Flat Folder) → zoom the drawing into it; click
+  // a markup pin → zoom to that markup.
   const focusRegion = selected
     ? selected.region ?? boxAround(selected.x_norm, selected.y_norm, 0.13)
+    : selectedMarkup
+    ? boxAround(selectedMarkup.x_norm, selectedMarkup.y_norm, 0.13)
     : null;
 
   // RFI/Snag/Handover markups as coloured pins, always shown over the plan.

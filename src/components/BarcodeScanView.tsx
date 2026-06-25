@@ -6,12 +6,12 @@ import DrawingViewer, { type ViewerHighlight } from "@/components/DrawingViewer"
 import type { Pt } from "@/lib/floorRegions";
 import { flatCell } from "@/lib/regions";
 
-// A flat's footprint, clipped to its Voronoi cell among the floor's flats so the
-// highlight never bleeds into a neighbouring flat. (The true wall-traced polygon
-// overrides this when available.)
-function flatRegion(fl: ScanFlat, allFlats: ScanFlat[]): ViewerHighlight["region"] | undefined {
-  if (fl.rooms.length === 0 && allFlats.length < 2) return undefined;
-  return flatCell(fl, allFlats);
+// A small box at the flat's label point, shown only until the exact A-AREA
+// footprint polygon loads (the polygon then overrides it). Deliberately small so
+// it never bleeds into a neighbouring flat / lobby while loading.
+function flatRegion(fl: ScanFlat): NonNullable<ViewerHighlight["region"]> {
+  const r = 0.045;
+  return { x0: Math.max(0, fl.x_norm - r), y0: Math.max(0, fl.y_norm - r), x1: Math.min(1, fl.x_norm + r), y1: Math.min(1, fl.y_norm + r) };
 }
 
 const TYPE_LABEL: Record<BarcodeScan["target_type"], string> = {
@@ -80,7 +80,7 @@ export default function BarcodeScanView({ scan }: { scan: BarcodeScan }) {
         sublabel: flatSub(fl.unit_type, fl.area),
         variant: "flat",
         selected: fl.is_target,
-        region: flatRegion(fl, floor.flats),
+        region: fl.boundary || polys.get(`flat:${fl.id}`) ? undefined : flatRegion(fl),
         polygon: fl.boundary ?? polys.get(`flat:${fl.id}`) ?? undefined,
       });
       if (showRooms) {
