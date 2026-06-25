@@ -3,9 +3,10 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { api } from "@/lib/api";
-import { MARKUP_META } from "@/lib/markups";
+import { MARKUP_META, markupColor } from "@/lib/markups";
 import type { MarkupType, MarkupStatus, MarkupWithDrawing } from "@/lib/types";
 import DrawingViewer from "@/components/DrawingViewer";
+import Icon from "@/components/Icon";
 
 /** A sidebar section listing all markups of one type, with filters + detail. */
 export default function MarkupList({ type }: { type: MarkupType }) {
@@ -72,7 +73,7 @@ export default function MarkupList({ type }: { type: MarkupType }) {
     <>
       <div className="topbar">
         <div className="brand">
-          <span style={{ color: meta.color }}>{meta.icon}</span> {meta.label}
+          <span style={{ color: meta.color, display: "inline-flex" }}><Icon name={meta.iconName} /></span> {meta.label}
         </div>
       </div>
 
@@ -112,13 +113,13 @@ export default function MarkupList({ type }: { type: MarkupType }) {
         ) : filtered.length === 0 ? (
           <div className="card muted">
             No {meta.label.toLowerCase()} {items.length ? "match the filters" : "yet"}. Create them from the{" "}
-            <strong>Pins</strong> section by opening a floor and clicking <strong>{meta.icon} {meta.singular}</strong>.
+            <strong>Pins</strong> section by opening a floor and clicking <strong>{meta.singular}</strong>.
           </div>
         ) : (
           <div className="markup-grid">
             {filtered.map((m) => (
               <button key={m.id} className="markup-card" onClick={() => setSelected(m)}>
-                <span className="markup-card-bar" style={{ background: meta.color }} />
+                <span className="markup-card-bar" style={{ background: markupColor(m.type, m.status) }} />
                 <div className="markup-card-body">
                   <div className="markup-card-head">
                     <strong>{m.heading}</strong>
@@ -145,8 +146,8 @@ export default function MarkupList({ type }: { type: MarkupType }) {
         <div className="modal-backdrop" onClick={() => setSelected(null)}>
           <div className="modal markup-modal" onClick={(e) => e.stopPropagation()}>
             <div className="markup-modal-head">
-              <strong>
-                <span style={{ color: meta.color }}>{meta.icon}</span> {selected.heading}
+              <strong style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <span style={{ color: markupColor(selected.type, selected.status), display: "inline-flex" }}><Icon name={meta.iconName} size={18} /></span> {selected.heading}
                 <span className={`markup-status ${selected.status}`} style={{ marginLeft: 10 }}>{selected.status}</span>
               </strong>
               <button className="btn ghost sm" onClick={() => setSelected(null)}>Close</button>
@@ -184,13 +185,13 @@ export default function MarkupList({ type }: { type: MarkupType }) {
 
                 <div className="markup-form-actions" style={{ flexWrap: "wrap" }}>
                   {selected.status === "open" ? (
-                    <button className="btn success" onClick={() => setStatus(selected, "closed")}>✓ Mark closed</button>
+                    <button className="btn success" onClick={() => setStatus(selected, "closed")}><Icon name="check" size={15} /> Mark closed</button>
                   ) : (
                     <button className="btn secondary" onClick={() => setStatus(selected, "open")}>Reopen</button>
                   )}
                   {selected.floor_id && (
                     <Link className="btn ghost" href={`/pins?site=${selected.site_id}&floor=${selected.floor_id}`}>
-                      📌 View in Pins
+                      <Icon name="pin" size={15} /> View in Pins
                     </Link>
                   )}
                   <button className="btn ghost" onClick={() => remove(selected)} style={{ color: "#ef4444" }}>Delete</button>
@@ -202,7 +203,13 @@ export default function MarkupList({ type }: { type: MarkupType }) {
                   <DrawingViewer
                     drawing={selected.drawing}
                     showLayerToggle={false}
-                    highlights={[{ x_norm: selected.x_norm, y_norm: selected.y_norm, label: selected.heading, color: meta.color }]}
+                    highlights={[{ x_norm: selected.x_norm, y_norm: selected.y_norm, label: selected.heading, color: markupColor(selected.type, selected.status) }]}
+                    focus={{
+                      x0: Math.max(0, selected.x_norm - 0.14),
+                      y0: Math.max(0, selected.y_norm - 0.14),
+                      x1: Math.min(1, selected.x_norm + 0.14),
+                      y1: Math.min(1, selected.y_norm + 0.14),
+                    }}
                   />
                 </div>
               )}

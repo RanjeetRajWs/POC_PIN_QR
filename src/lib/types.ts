@@ -32,6 +32,7 @@ export interface Flat {
   area: string | null; // "44.44 m²"
   x_norm: number | null;
   y_norm: number | null;
+  boundary: string | null; // JSON [{x,y}] normalised footprint polygon (manual)
   sort_order: number;
   created_at: string;
 }
@@ -122,6 +123,11 @@ export interface Drawing {
   has_text_layer: number;
   sort_order: number;
   floor_span: number; // how many identical floors this one drawing represents
+  // Document-library fields (building filing system).
+  doc_group: string | null; // 'existing' | 'proposed' | null
+  doc_category: string | null; // e.g. 'RCP Plans'
+  superseded: number; // 0 | 1 — drawing is old / replaced
+  expiry_date: string | null; // ISO date the document expires
   created_at: string;
 }
 
@@ -219,11 +225,13 @@ export interface ScanFlat {
   area: string | null;
   x_norm: number;
   y_norm: number;
+  boundary: { x: number; y: number }[] | null; // manual footprint polygon
   is_target: boolean;
   rooms: ScanRoom[];
 }
 // One floor's synthesized plan = a base drawing + all detail overlaid.
 export interface ScanFloor {
+  floor_id: string;
   label: string;
   drawing: DrawingRef;
   flats: ScanFlat[];
@@ -257,6 +265,7 @@ export interface SitePinFlat {
   area: string | null;
   x_norm: number;
   y_norm: number;
+  boundary: { x: number; y: number }[] | null; // manual footprint polygon
   rooms: SitePinRoom[];
 }
 export interface SitePinsFloor {

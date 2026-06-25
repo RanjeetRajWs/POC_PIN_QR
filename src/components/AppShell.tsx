@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { usePathname } from "next/navigation";
 import Sidebar from "./Sidebar";
+import Icon from "./Icon";
 
 /**
  * Layout shell for the whole app. Admin routes get a persistent sidebar; the
@@ -25,7 +26,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         onClick={() => setOpen((v) => !v)}
         aria-label="Toggle navigation"
       >
-        ☰
+        <Icon name="menu" size={18} />
       </button>
       <div className="app-main">{children}</div>
     </div>

@@ -2,6 +2,7 @@
 
 import DrawingViewer, { type ViewerDrawing, type ViewerHighlight } from "@/components/DrawingViewer";
 import type { ProjectTree, BarcodeTargetType } from "@/lib/types";
+import Icon from "@/components/Icon";
 
 /** Build the auto-detected pin highlights to preview for a tree node:
  *  - floor → every flat + room auto-pin on that floor,
@@ -61,14 +62,14 @@ export default function PinPreviewModal({
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal markup-modal" onClick={(e) => e.stopPropagation()}>
         <div className="markup-modal-head">
-          <strong>👁 Auto pins — {title}</strong>
+          <strong><Icon name="eye" size={16} /> Auto pins — {title}</strong>
           <button className="btn ghost sm" onClick={onClose}>Close</button>
         </div>
         <div style={{ padding: 14 }}>
           <p className="small muted" style={{ marginTop: 0 }}>
             {highlights.length
-              ? `${highlights.length} auto-detected pin${highlights.length === 1 ? "" : "s"} from the drawing. If any look wrong, switch to 📍 Manual Pin to fix them.`
-              : "No auto-detected pin for this section — switch to 📍 Manual Pin to place one."}
+              ? `${highlights.length} auto-detected pin${highlights.length === 1 ? "" : "s"} from the drawing. If any look wrong, switch to Manual Pin to fix them.`
+              : "No auto-detected pin for this section — switch to Manual Pin to place one."}
           </p>
           <div className="markup-canvas" style={{ padding: 0, maxHeight: "62vh" }}>
             <DrawingViewer drawing={drawing} highlights={highlights} showLayerToggle={false} annotateAll labelMode="always" />

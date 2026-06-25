@@ -6,6 +6,7 @@ import dynamic from "next/dynamic";
 import { api } from "@/lib/api";
 import type { Site } from "@/lib/types";
 import type { PickedLocation } from "@/components/MapPicker";
+import Icon from "@/components/Icon";
 
 // Leaflet touches window — load the picker client-side only.
 const MapPicker = dynamic(() => import("@/components/MapPicker"), { ssr: false });
@@ -35,37 +36,37 @@ export default function HomePage() {
     <>
       <div className="topbar">
         <div className="brand">
-          Sites / Projects <small>Admin back-office</small>
+          Buildings <small>Admin back-office</small>
         </div>
         <button className="btn" onClick={() => setOpen(true)}>
-          + New Site / Project
+          <Icon name="plus" /> New Building
         </button>
       </div>
 
       <div className="container">
         <div className="banner info" style={{ marginBottom: 20 }}>
-          This is the <strong>administrator back-office</strong> (spec §3). Create a site, upload
-          floor drawings, drop pins, and generate QR codes. Scanning a generated QR opens the
-          public visitor view.
+          This is the <strong>administrator back-office</strong>. Create a building, upload its
+          drawings, lay out floors &amp; flats, and generate QR codes. Scanning a generated QR opens
+          the public visitor view.
         </div>
 
         <div className="section-title">
-          <h2 style={{ margin: 0 }}>Sites / Projects</h2>
+          <h2 style={{ margin: 0 }}>Buildings</h2>
         </div>
 
         {loading ? (
           <div className="spinner">Loading…</div>
         ) : sites.length === 0 ? (
           <div className="card muted">
-            No sites yet. Create your first site/project to begin uploading drawings.
+            No buildings yet. Create your first building to begin uploading drawings.
           </div>
         ) : (
           <div className="grid">
             {sites.map((s) => (
               <Link key={s.id} href={`/sites/${s.id}`} style={{ textDecoration: "none" }}>
                 <div className="tile">
-                  <div className="thumb" style={{ height: 90, fontSize: 32 }}>
-                    🏗️
+                  <div className="thumb" style={{ height: 90 }}>
+                    <Icon name="building" />
                   </div>
                   <div className="meta">
                     <div className="label" style={{ color: "var(--text)" }}>
@@ -73,7 +74,9 @@ export default function HomePage() {
                     </div>
                     <div className="sub">{s.address || "No address set"}</div>
                     {s.construction_start_date && (
-                      <div className="sub small">📅 Started {s.construction_start_date}</div>
+                      <div className="sub small" style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                        <Icon name="calendar" size={13} /> Started {s.construction_start_date}
+                      </div>
                     )}
                     <button
                       className="btn ghost sm"
@@ -128,18 +131,18 @@ function NewSiteModal({ onClose, onCreated }: { onClose: () => void; onCreated: 
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h3>New Site / Project</h3>
+        <h3>New Building</h3>
         <div className="field">
-          <label>Site name *</label>
+          <label>Building name *</label>
           <input
             value={form.site_name}
             onChange={(e) => setForm({ ...form, site_name: e.target.value })}
-            placeholder="e.g. Riverside Wharf, Block A"
+            placeholder="e.g. Giles Place"
             autoFocus
           />
         </div>
         <div className="field">
-          <label>Site address</label>
+          <label>Building address</label>
           <div style={{ display: "flex", gap: 8 }}>
             <input
               value={form.address}
@@ -152,7 +155,7 @@ function NewSiteModal({ onClose, onCreated }: { onClose: () => void; onCreated: 
               style={{ whiteSpace: "nowrap" }}
               onClick={() => setMapOpen(true)}
             >
-              🗺️ Select on map
+              <Icon name="map" size={15} /> Select on map
             </button>
           </div>
         </div>
@@ -184,7 +187,7 @@ function NewSiteModal({ onClose, onCreated }: { onClose: () => void; onCreated: 
             Cancel
           </button>
           <button className="btn" disabled={!form.site_name.trim() || saving} onClick={save}>
-            {saving ? "Creating…" : "Create site"}
+            {saving ? "Creating…" : "Create building"}
           </button>
         </div>
       </div>

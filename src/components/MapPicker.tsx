@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import L from "leaflet";
 import { MapContainer, TileLayer, Marker, useMapEvents, useMap } from "react-leaflet";
 import { mapConfig } from "@/lib/config";
+import Icon from "@/components/Icon";
 
 // ---------------------------------------------------------------------------
 // "Select on map" picker. Search a place (Nominatim), or click/drag a pin on
@@ -175,7 +176,7 @@ export default function MapPicker({
                 onMouseEnter={(e) => (e.currentTarget.style.background = "var(--panel-2)")}
                 onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
               >
-                📍 {r.display_name}
+                <Icon name="pin" size={13} /> {r.display_name}
               </div>
             ))}
           </div>

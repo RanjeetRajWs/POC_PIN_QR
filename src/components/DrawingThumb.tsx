@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { Drawing } from "@/lib/types";
+import Icon from "@/components/Icon";
 
 /** Renders a thumbnail for a drawing tile — direct <img> for images, pdf.js
  *  raster for the relevant PDF page. */
@@ -42,7 +43,7 @@ export default function DrawingThumb({ drawing }: { drawing: Drawing }) {
         (drawing.file_type === "pdf" ? (
           <span className="thumb-loading"><span className="pd-busy-spin" /> rendering…</span>
         ) : (
-          "🖼️"
+          <Icon name="image" size={20} />
         ))}
     </div>
   );

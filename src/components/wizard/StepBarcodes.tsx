@@ -4,14 +4,15 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 import type { Barcode, BarcodeTargetType } from "@/lib/types";
+import Icon from "@/components/Icon";
 
 export interface GeneratedBarcode extends Barcode {
   pngDataUrl: string;
 }
 
-const SECTION_ORDER: BarcodeTargetType[] = ["site", "block", "floor", "flat", "room"];
+const SECTION_ORDER: BarcodeTargetType[] = ["site", "floor", "flat"];
 const SECTION_TITLE: Record<BarcodeTargetType, string> = {
-  site: "Site",
+  site: "Building",
   block: "Blocks",
   floor: "Floors",
   flat: "Flats",
@@ -80,7 +81,7 @@ export default function StepBarcodes({
         </h3>
         {generated.length > 0 && (
           <button className="btn secondary sm" onClick={() => window.print()}>
-            🖨 Print all
+            <Icon name="printer" size={15} /> Print all
           </button>
         )}
       </div>
@@ -109,7 +110,7 @@ export default function StepBarcodes({
                     <img src={b.pngDataUrl} alt={b.label} />
                     <div className="barcode-label">{b.label}</div>
                     <button className="btn ghost sm no-print" onClick={() => downloadPng(b)}>
-                      ⬇ PNG
+                      <Icon name="download" size={14} /> PNG
                     </button>
                   </div>
                 ))}

@@ -8,6 +8,7 @@ import PinPlacementModal from "@/components/PinPlacementModal";
 import PinPreviewModal, { buildPreview } from "@/components/PinPreviewModal";
 import type { ViewerDrawing, ViewerHighlight } from "@/components/DrawingViewer";
 import BarcodeGallery, { type BarcodeWithQr } from "@/components/BarcodeGallery";
+import Icon, { type IconName } from "@/components/Icon";
 
 const TYPE_LABEL: Record<BarcodeTargetType, string> = {
   site: "site",
@@ -16,12 +17,12 @@ const TYPE_LABEL: Record<BarcodeTargetType, string> = {
   flat: "flat",
   room: "room",
 };
-const TYPE_ICON: Record<BarcodeTargetType, string> = {
-  site: "🏗️",
-  block: "🏢",
-  floor: "▦",
-  flat: "🚪",
-  room: "•",
+const TYPE_ICON: Record<BarcodeTargetType, IconName> = {
+  site: "building",
+  block: "building",
+  floor: "floors",
+  flat: "flat",
+  room: "room",
 };
 
 export default function GeneratePage() {
@@ -160,9 +161,9 @@ export default function GeneratePage() {
   return (
     <>
       <div className="topbar">
-        <div className="brand">🏷️ Barcodes</div>
+        <div className="brand"><Icon name="qr" /> Barcodes</div>
         {view === "list" ? (
-          <button className="btn sm" onClick={() => setView("generate")}>＋ Generate Barcodes</button>
+          <button className="btn sm" onClick={() => setView("generate")}><Icon name="plus" size={15} /> Generate Barcodes</button>
         ) : (
           <button className="btn ghost sm" onClick={() => setView("list")}>← Barcodes</button>
         )}
@@ -171,9 +172,9 @@ export default function GeneratePage() {
       <div className="container" style={{ maxWidth: view === "list" ? 1100 : 900 }}>
         <div className="row no-print" style={{ alignItems: "flex-end", marginBottom: 14 }}>
           <div className="field" style={{ marginBottom: 0, maxWidth: 340 }}>
-            <label>Site / project</label>
+            <label>Building</label>
             <select value={siteId} onChange={(e) => setSiteId(e.target.value)}>
-              {sites.length === 0 && <option>No sites yet</option>}
+              {sites.length === 0 && <option>No buildings yet</option>}
               {sites.map((s) => (
                 <option key={s.id} value={s.id}>{s.site_name}</option>
               ))}
@@ -192,8 +193,8 @@ export default function GeneratePage() {
               {codedCount} section{codedCount === 1 ? "" : "s"} already have a barcode (disabled). Tick the rest
               and generate.{" "}
               {pinMode === "manual"
-                ? "Manual Pin is on — click 📍 Pin on each selected floor / flat / room to place its pin first."
-                : "Auto Pin uses positions detected from the drawing — click 👁 Preview on a row to check them, or switch to 📍 Manual Pin."}
+                ? "Manual Pin is on — click Pin on each selected floor / flat / room to place its pin first."
+                : "Auto Pin uses positions detected from the drawing — click Preview on a row to check them, or switch to Manual Pin."}
             </p>
             <div className="select-toolbar" style={{ marginBottom: 10 }}>
               <div className="pinmode-toggle" role="group" aria-label="Pin mode">
@@ -202,19 +203,19 @@ export default function GeneratePage() {
                   onClick={() => setPinMode("manual")}
                   title="Place each section's pin manually on the plan"
                 >
-                  📍 Manual Pin
+                  <Icon name="pin" size={15} /> Manual Pin
                 </button>
                 <button
                   className={`pinmode-btn ${pinMode === "auto" ? "active" : ""}`}
                   onClick={() => setPinMode("auto")}
                   title="Use the positions auto-detected from the drawing"
                 >
-                  ⚲ Auto Pin
+                  <Icon name="target" size={15} /> Auto Pin
                 </button>
               </div>
               <div className="select-toolbar-spacer" />
               <button className="btn secondary sm" disabled={allSelectableKeys.length === 0} onClick={() => setSelection(new Set(allSelectableKeys))}>
-                ✓ Select all remaining
+                <Icon name="check" size={15} /> Select all remaining
               </button>
               <button className="btn ghost sm" disabled={selection.size === 0} onClick={() => setSelection(new Set())}>
                 Clear
@@ -249,13 +250,13 @@ export default function GeneratePage() {
                         }}
                         aria-label="Expand/collapse"
                       >
-                        {collapsed.has(n.key) ? "▸" : "▾"}
+                        {collapsed.has(n.key) ? <Icon name="chevronRight" size={14} /> : <Icon name="chevronDown" size={14} />}
                       </button>
                     ) : (
                       <span className="tree-caret placeholder" />
                     )}
                     <TriCheckbox state={st} disabled={covered} onChange={() => !covered && toggle(n)} />
-                    <span className="tree-icon">{TYPE_ICON[n.type]}</span>
+                    <span className="tree-icon"><Icon name={TYPE_ICON[n.type]} size={16} /></span>
                     <span className="tree-label">{n.label}</span>
                     {pinMode === "manual" && n.pinnable && selection.has(n.key) && (
                       <button
@@ -266,7 +267,7 @@ export default function GeneratePage() {
                         }}
                         title="Place this section's pin on the plan"
                       >
-                        📍 {n.x_norm != null && n.y_norm != null ? "Pinned" : "Pin"}
+                        <Icon name="pin" size={14} /> {n.x_norm != null && n.y_norm != null ? "Pinned" : "Pin"}
                       </button>
                     )}
                     {pinMode === "auto" && n.pinnable && selection.has(n.key) && (
@@ -278,10 +279,10 @@ export default function GeneratePage() {
                         }}
                         title="See where the auto pin landed on the plan"
                       >
-                        👁 Preview
+                        <Icon name="eye" size={14} /> Preview
                       </button>
                     )}
-                    {coded && <span className="badge pins">✓ coded</span>}
+                    {coded && <span className="badge pins"><Icon name="check" size={12} /> coded</span>}
                     <span className="tree-type badge">{n.type}</span>
                   </div>
                 );
@@ -290,9 +291,9 @@ export default function GeneratePage() {
 
             {blocked && (
               <div className="banner" style={{ margin: "12px 0 0", borderColor: "rgba(234,179,8,0.5)", color: "#f1b75a" }}>
-                📍 Manual Pin: {needsPin.length} selected section{needsPin.length === 1 ? "" : "s"} still need a pin —{" "}
+                <Icon name="pin" size={15} /> Manual Pin: {needsPin.length} selected section{needsPin.length === 1 ? "" : "s"} still need a pin —{" "}
                 {needsPin.slice(0, 4).map((n) => n.label).join(", ")}
-                {needsPin.length > 4 ? `, +${needsPin.length - 4} more` : ""}. Click 📍 Pin on each to place it, then generate.
+                {needsPin.length > 4 ? `, +${needsPin.length - 4} more` : ""}. Click Pin on each to place it, then generate.
               </div>
             )}
 

@@ -11,10 +11,10 @@ import StepSelect, { flattenTree } from "@/components/wizard/StepSelect";
 import StepBarcodes, { type GeneratedBarcode } from "@/components/wizard/StepBarcodes";
 
 const STEPS: WizardStep[] = [
-  { key: "project", label: "Project" },
-  { key: "buildings", label: "Buildings" },
+  { key: "building", label: "Building" },
+  { key: "drawings", label: "Drawings" },
   { key: "review", label: "Floors & flats" },
-  { key: "select", label: "Select sections" },
+  { key: "select", label: "Select flats" },
   { key: "barcodes", label: "Generate barcodes" },
 ];
 
@@ -48,7 +48,7 @@ export default function SetupWizard() {
     <>
       <div className="topbar">
         <div className="brand">
-          Set up a new project <small>wizard</small>
+          Set up a new building <small>wizard</small>
         </div>
         <button className="btn ghost sm" onClick={reset}>
           Reset wizard
@@ -57,7 +57,7 @@ export default function SetupWizard() {
 
       <div className="container" style={{ maxWidth: 1100 }}>
         <p className="muted" style={{ marginTop: 0 }}>
-          Name the project, lay out buildings → floors → flats from the drawing, pick exactly what
+          Name the building, upload its drawings to lay out floors → flats, pick exactly which flats
           you&apos;ll work on, then generate printable barcodes.
         </p>
 

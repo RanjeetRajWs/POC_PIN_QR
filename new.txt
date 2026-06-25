@@ -1,0 +1,35 @@
+1.⁠ ⁠Remove block.  Start with building name then move to floors. 
+2.⁠ ⁠⁠name flats automatically. 1- to however many flats we have. 
+3.⁠ ⁠⁠pin covers a complete flat not a room. As one barcode per flat.
+4.⁠ ⁠⁠when you click on flat folder could it zoom into that flat location on drawing? 
+
+Remember every building needs a filing / folder system. And then you have inside filling / folder system you’ll have folders for each flat. 
+When scanning barcode into a flat. It asks do you want to do work handover, view flat drawings.. then can I ask which drawing you want to view? Ie RCP, setting out? And zooms into the flat? Let’s have a meeting on site. Or when scanning it only shows one variation that they can raise snag with pin etc. and if they want they can click on all drawings and then manually select which drawings ie RCP and they manually zoom.. we need to have meeting on this
+
+
+
+On main folder for the buildings. (I should be able to rename and add. I can see if drawings are old and superseded. I can add expert dates on documents. Etc. 
+
+Drawings 
+➡️ Existing And Proposed. 
+Existing ⬇️
+•⁠  ⁠Existing Site Plan
+•⁠  ⁠Existing Floor Plans
+•⁠  ⁠Existing Elevations
+
+Proposed. ⬇️
+1.⁠ ⁠Setting out. 
+2.⁠ ⁠Genral layouts 
+3 Fire Stratergy Drawings
+4.⁠ ⁠Means of escape drawings. 
+5.⁠ ⁠RCP Plans 
+6.⁠ ⁠Schedules
+7.⁠ ⁠Kitchen Drawings 
+8.⁠ ⁠⁠AS Built
+Everyone anyone scans any building barcode. Besides for the barcode to check In.
+
+
+
+https://capsaapp.com/free-trial/?utm_source=facebook&utm_medium=paid&utm_campaign=Capsa+-+LeadGen+-+8/6/26&utm_content=02-MOF-Ad2+-+Relying+on+people+to+manage+files+is+a+recipe+for+disaster+-+8/6/26&utm_term=Capsa+-+LeadGen+-+The+%22On-Site%22+Professional++-+Mix+-+18/6/26&utm_id=120246769963340287
+
+

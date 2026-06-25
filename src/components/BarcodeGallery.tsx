@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import type { Barcode, BarcodeTargetType, ProjectTree } from "@/lib/types";
+import Icon, { type IconName } from "@/components/Icon";
 
 export type BarcodeWithQr = Barcode & { pngDataUrl: string };
 
@@ -45,12 +46,12 @@ function floorHas(f: ProjectTree["blocks"][number]["floors"][number], type: Barc
   return false;
 }
 
-const TYPE_META: Record<BarcodeTargetType, { label: string; icon: string }> = {
-  site: { label: "Site", icon: "🏗️" },
-  block: { label: "Block", icon: "🏢" },
-  floor: { label: "Floor", icon: "▦" },
-  flat: { label: "Flat", icon: "🚪" },
-  room: { label: "Room", icon: "•" },
+const TYPE_META: Record<BarcodeTargetType, { label: string; icon: IconName }> = {
+  site: { label: "Site", icon: "building" },
+  block: { label: "Block", icon: "building" },
+  floor: { label: "Floor", icon: "floors" },
+  flat: { label: "Flat", icon: "flat" },
+  room: { label: "Room", icon: "room" },
 };
 const TYPE_ORDER: BarcodeTargetType[] = ["site", "block", "floor", "flat", "room"];
 
@@ -99,7 +100,7 @@ export default function BarcodeGallery({ barcodes, tree }: { barcodes: BarcodeWi
   if (barcodes.length === 0) {
     return (
       <div className="card muted" style={{ textAlign: "center", padding: "32px 18px" }}>
-        No barcodes generated yet for this site. Click <strong>＋ Generate Barcodes</strong> to create some.
+        No barcodes generated yet for this site. Click <strong><Icon name="plus" size={14} /> Generate Barcodes</strong> to create some.
       </div>
     );
   }
@@ -122,7 +123,7 @@ export default function BarcodeGallery({ barcodes, tree }: { barcodes: BarcodeWi
             <option value="revoked">Revoked</option>
           </select>
           <input placeholder="Search label…" value={search} onChange={(e) => setSearch(e.target.value)} />
-          <button className="btn secondary sm" onClick={() => window.print()}>🖨 Print</button>
+          <button className="btn secondary sm" onClick={() => window.print()}><Icon name="printer" size={15} /> Print</button>
         </div>
       </div>
 
@@ -145,7 +146,7 @@ export default function BarcodeGallery({ barcodes, tree }: { barcodes: BarcodeWi
                 ) : (
                   <div className="bc-tile-noqr">no link</div>
                 )}
-                <span className="bc-type-chip">{TYPE_META[b.target_type].icon} {TYPE_META[b.target_type].label}</span>
+                <span className="bc-type-chip"><Icon name={TYPE_META[b.target_type].icon} size={13} /> {TYPE_META[b.target_type].label}</span>
               </div>
               <div className="bc-tile-body">
                 <div className="bc-tile-label" title={b.label}>{b.label}</div>
@@ -154,12 +155,12 @@ export default function BarcodeGallery({ barcodes, tree }: { barcodes: BarcodeWi
                   <span className="muted small">{b.scan_count} scan{b.scan_count === 1 ? "" : "s"}</span>
                 </div>
                 <div className="bc-tile-actions no-print">
-                  <button className="btn ghost sm" onClick={(e) => { e.stopPropagation(); downloadPng(b); }} disabled={!b.pngDataUrl} title="Download PNG">⬇</button>
+                  <button className="btn ghost sm" onClick={(e) => { e.stopPropagation(); downloadPng(b); }} disabled={!b.pngDataUrl} title="Download PNG"><Icon name="download" size={15} /></button>
                   <button className="btn ghost sm" onClick={(e) => { e.stopPropagation(); copyLink(b); }} disabled={!b.target_url} title="Copy scan link">
-                    {copied === b.id ? "✓" : "🔗"}
+                    {copied === b.id ? <Icon name="check" size={15} /> : <Icon name="link" size={15} />}
                   </button>
                   {b.target_url && (
-                    <a className="btn ghost sm" href={b.target_url} target="_blank" rel="noreferrer" title="Open scan page" onClick={(e) => e.stopPropagation()}>↗</a>
+                    <a className="btn ghost sm" href={b.target_url} target="_blank" rel="noreferrer" title="Open scan page" onClick={(e) => e.stopPropagation()}><Icon name="external" size={15} /></a>
                   )}
                 </div>
               </div>
@@ -172,7 +173,7 @@ export default function BarcodeGallery({ barcodes, tree }: { barcodes: BarcodeWi
         <div className="modal-backdrop" onClick={() => setSelected(null)}>
           <div className="modal bc-modal" onClick={(e) => e.stopPropagation()}>
             <div className="bc-modal-head">
-              <strong>{TYPE_META[selected.target_type].icon} {selected.label}</strong>
+              <strong><Icon name={TYPE_META[selected.target_type].icon} size={16} /> {selected.label}</strong>
               <button className="btn ghost sm" onClick={() => setSelected(null)}>Close</button>
             </div>
             <div className="bc-modal-body">
@@ -197,14 +198,14 @@ export default function BarcodeGallery({ barcodes, tree }: { barcodes: BarcodeWi
                 )}
               </ul>
               <div className="bc-modal-actions no-print">
-                <button className="btn secondary" onClick={() => downloadPng(selected)} disabled={!selected.pngDataUrl}>⬇ Download PNG</button>
+                <button className="btn secondary" onClick={() => downloadPng(selected)} disabled={!selected.pngDataUrl}><Icon name="download" size={15} /> Download PNG</button>
                 <button className="btn ghost" onClick={() => copyLink(selected)} disabled={!selected.target_url}>
-                  {copied === selected.id ? "✓ Copied" : "🔗 Copy link"}
+                  {copied === selected.id ? <><Icon name="check" size={15} /> Copied</> : <><Icon name="link" size={15} /> Copy link</>}
                 </button>
                 {selected.target_url && (
-                  <a className="btn ghost" href={selected.target_url} target="_blank" rel="noreferrer">↗ Open scan page</a>
+                  <a className="btn ghost" href={selected.target_url} target="_blank" rel="noreferrer"><Icon name="external" size={15} /> Open scan page</a>
                 )}
-                <button className="btn ghost" onClick={() => window.print()}>🖨 Print</button>
+                <button className="btn ghost" onClick={() => window.print()}><Icon name="printer" size={15} /> Print</button>
               </div>
             </div>
           </div>

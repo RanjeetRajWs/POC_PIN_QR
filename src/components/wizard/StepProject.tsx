@@ -4,7 +4,9 @@ import { useState } from "react";
 import { api } from "@/lib/api";
 import type { Site } from "@/lib/types";
 
-/** Step 1 — create the project (site): name, address, construction start date. */
+/** Step 1 — create the building: name, address, construction start date.
+ *  (Stored as a "site" row; one building == one top-level entry — client asked to
+ *  start with the building name and drop the separate "block" layer.) */
 export default function StepProject({
   project,
   onSaved,
@@ -24,10 +26,12 @@ export default function StepProject({
     setSaving(true);
     setErr("");
     try {
-      const site = await api<Site>("/api/projects", {
-        method: "POST",
-        body: JSON.stringify(form),
-      });
+      // Re-saving an already-created building updates it (going Back to step 1
+      // must not spawn a duplicate building and orphan the work done in later
+      // steps); a first save creates it.
+      const site = project
+        ? await api<Site>(`/api/sites/${project.id}`, { method: "PATCH", body: JSON.stringify(form) })
+        : await api<Site>("/api/projects", { method: "POST", body: JSON.stringify(form) });
       onSaved(site);
     } catch (e) {
       setErr((e as Error).message);
@@ -37,18 +41,18 @@ export default function StepProject({
 
   return (
     <div className="wizard-step">
-      <h3 className="wizard-step-title">1 · Project details</h3>
+      <h3 className="wizard-step-title">1 · Building details</h3>
       <div className="field">
-        <label>Project name *</label>
+        <label>Building name *</label>
         <input
           value={form.site_name}
           onChange={(e) => setForm({ ...form, site_name: e.target.value })}
-          placeholder="e.g. Riverside Wharf"
+          placeholder="e.g. Giles Place"
           autoFocus
         />
       </div>
       <div className="field">
-        <label>Site address</label>
+        <label>Building address</label>
         <input
           value={form.address}
           onChange={(e) => setForm({ ...form, address: e.target.value })}
@@ -69,8 +73,7 @@ export default function StepProject({
       <div className="wizard-actions">
         <span />
         <button className="btn" disabled={!form.site_name.trim() || saving} onClick={save}>
-          
-          {saving ? "Saving…" : "Next: buildings →"}
+          {saving ? "Saving…" : "Next: drawings →"}
         </button>
       </div>
     </div>

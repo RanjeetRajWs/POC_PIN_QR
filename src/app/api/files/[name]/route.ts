@@ -16,11 +16,13 @@ export async function GET(_req: NextRequest, { params }: { params: { name: strin
   }
   const ext = name.split(".").pop()?.toLowerCase() ?? "";
   const mime = MIME_BY_EXT[ext] ?? "application/octet-stream";
-  const data = fs.readFileSync(full);
+  const data = await fs.promises.readFile(full); // async: don't block the event loop on big PDFs
   return new Response(new Uint8Array(data), {
     headers: {
       "Content-Type": mime,
       "Cache-Control": "public, max-age=31536000, immutable",
+      // User-uploaded content: stop browsers MIME-sniffing it into something executable.
+      "X-Content-Type-Options": "nosniff",
     },
   });
 }

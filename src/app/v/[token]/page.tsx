@@ -7,6 +7,9 @@ import { api } from "@/lib/api";
 import type { ScanResult, PublicLocation } from "@/lib/types";
 import PublicDrawing from "@/components/PublicDrawing";
 import BarcodeScanView from "@/components/BarcodeScanView";
+import FlatScanView from "@/components/FlatScanView";
+import BuildingScanView from "@/components/BuildingScanView";
+import Icon from "@/components/Icon";
 
 const NavigationBoard = dynamic(() => import("@/components/NavigationBoard"), {
   ssr: false,
@@ -40,23 +43,21 @@ export default function ScanView() {
   // ---------- PIN gate ----------
   if (!gatePassed) {
     return (
-      <div className="scan-wrap">
-        <div style={{ textAlign: "center", margin: "40px 0 24px" }}>
-          <div style={{ fontSize: 40 }}>🔒</div>
-          <h2 style={{ marginBottom: 4 }}>Enter PIN to view</h2>
-          <p className="muted small">Scanned code · {token.slice(0, 8)}…</p>
-        </div>
-        <form onSubmit={submitPin} className="card">
-          <div className="field">
-            <label>PIN</label>
-            <input value={pin} onChange={(e) => setPin(e.target.value)} placeholder="e.g. 123456" inputMode="numeric" autoFocus />
-          </div>
-          <button className="btn" type="submit" style={{ width: "100%", justifyContent: "center" }}>
-            Continue
-          </button>
-        </form>
-        <div className="banner" style={{ marginTop: 16 }}>
-          ⚠️ <strong>Demo gate.</strong> Any value is accepted — no real protection (spec §5.3 / §11).
+      <div className="pin-gate">
+        <div className="pin-gate-card">
+          <div className="pin-gate-mark"><Icon name="lock" size={28} /></div>
+          <h1 className="pin-gate-title">Enter your PIN</h1>
+          <p className="muted small" style={{ marginTop: 0 }}>Enter the access PIN to open this location.</p>
+          <form onSubmit={submitPin}>
+            <div className="field">
+              <label>PIN</label>
+              <input value={pin} onChange={(e) => setPin(e.target.value)} placeholder="••••••" inputMode="numeric" autoFocus />
+            </div>
+            <button className="btn" type="submit" style={{ width: "100%", justifyContent: "center" }}>
+              Continue
+            </button>
+          </form>
+          <p className="pin-gate-note">Code {token.slice(0, 8)}… · any PIN is accepted in this demo</p>
         </div>
       </div>
     );
@@ -73,6 +74,15 @@ export default function ScanView() {
 
   // ---------- Barcode (site / block / floor / flat / room) ----------
   if (scan.kind === "barcode") {
+    // Scanning a flat opens the on-site action menu first (work / handover /
+    // view drawings / report snag…); a building opens the check-in menu; other
+    // scopes go straight to the plan.
+    if (scan.target_type === "flat" || scan.target_type === "room") {
+      return <FlatScanView scan={scan} />;
+    }
+    if (scan.target_type === "site") {
+      return <BuildingScanView scan={scan} />;
+    }
     return (
       <div className="scan-view-wide">
         <BarcodeScanView scan={scan} />
@@ -120,9 +130,9 @@ function PinLocationView({ loc }: { loc: PublicLocation }) {
         </div>
 
         <div className="actions">
-          <button className="btn" onClick={() => setShowNav(true)}>🧭 Navigate to site</button>
+          <button className="btn" onClick={() => setShowNav(true)}><Icon name="compass" size={16} /> Navigate to site</button>
           <button className="btn ghost" onClick={() => setShowDetails((v) => !v)}>
-            📄 {showDetails ? "Hide" : "Details / documents"}
+            <Icon name="document" size={16} /> {showDetails ? "Hide" : "Details / documents"}
           </button>
         </div>
 

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { PdfLayer } from "@/lib/pdf";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import LayersPanel from "@/components/LayersPanel";
+import Icon from "@/components/Icon";
 
 export interface ViewerDrawing {
   file_url: string;
@@ -59,6 +60,7 @@ export default function DrawingViewer({
   maxScale = 24,
   className = "",
   placement,
+  focus = null,
 }: {
   drawing: ViewerDrawing;
   highlights?: ViewerHighlight[];
@@ -69,6 +71,10 @@ export default function DrawingViewer({
   maxScale?: number;
   className?: string;
   placement?: PlacementConfig;
+  // Programmatically frame a normalised region (0..1) in the viewport — powers
+  // "click a flat → zoom into that flat on the drawing". Re-applies when it
+  // changes; null leaves the view under manual control.
+  focus?: { x0: number; y0: number; x1: number; y1: number } | null;
 }) {
   const MIN_SCALE = 1;
   const MAX_RENDER = 5000; // px cap for the rasterised PDF page
@@ -86,6 +92,7 @@ export default function DrawingViewer({
   // shown over the (transformed) base image when zoomed so it stays crisp.
   const [sharpSrc, setSharpSrc] = useState<string | null>(null);
   const aspectRef = useRef(1.4); // base image natural aspect (w/h)
+  const [aspect, setAspect] = useState(1.4); // same value as a state, to re-run the focus framing once the real image ratio is known
   const sharpTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 
@@ -314,6 +321,31 @@ export default function DrawingViewer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Programmatic focus: frame `focus` (a normalised region) in the viewport so a
+  // flat the user picked is zoomed-to on the plan. Re-runs when the region, the
+  // viewport size, or the loaded image aspect changes.
+  const focusKey = focus
+    ? `${focus.x0.toFixed(4)},${focus.y0.toFixed(4)},${focus.x1.toFixed(4)},${focus.y1.toFixed(4)}`
+    : "";
+  useEffect(() => {
+    if (!focus) return;
+    const el = vpRef.current;
+    if (!el || !el.clientWidth) return;
+    const W = el.clientWidth;
+    const H = el.clientHeight;
+    const imgH = W / (aspectRef.current || 1.4);
+    const rw = Math.max(1e-3, focus.x1 - focus.x0);
+    const rh = Math.max(1e-3, focus.y1 - focus.y0);
+    const margin = 0.78; // leave a little breathing room around the framed flat
+    const scale = clampScale(Math.min(margin / rw, (margin * H) / (rh * imgH)));
+    const uc = (focus.x0 + focus.x1) / 2;
+    const vc = (focus.y0 + focus.y1) / 2;
+    const c = clampXY(W / 2 - scale * uc * W, H / 2 - scale * vc * imgH, scale);
+    setView({ scale, x: c.x, y: c.y });
+    maybeResolution(scale);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusKey, box.w, box.h, aspect]);
+
   const dist = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y);
 
   // --- Placement (click-to-place a markup pin) -------------------------------
@@ -455,7 +487,10 @@ export default function DrawingViewer({
               draggable={false}
               onLoad={(e) => {
                 const im = e.currentTarget;
-                if (im.naturalWidth && im.naturalHeight) aspectRef.current = im.naturalWidth / im.naturalHeight;
+                if (im.naturalWidth && im.naturalHeight) {
+                  aspectRef.current = im.naturalWidth / im.naturalHeight;
+                  setAspect(aspectRef.current);
+                }
                 const el = vpRef.current;
                 if (el) setBox({ w: el.clientWidth, h: el.clientHeight });
               }}
@@ -584,15 +619,15 @@ export default function DrawingViewer({
 
       {src && (
         <div className="pd-zoom" onPointerDown={(e) => e.stopPropagation()}>
-          <button className="btn secondary sm" onClick={() => zoomButton(1.3)} aria-label="Zoom in">＋</button>
-          <button className="btn secondary sm" onClick={() => zoomButton(1 / 1.3)} aria-label="Zoom out">－</button>
+          <button className="btn secondary sm" onClick={() => zoomButton(1.3)} aria-label="Zoom in"><Icon name="plus" size={16} /></button>
+          <button className="btn secondary sm" onClick={() => zoomButton(1 / 1.3)} aria-label="Zoom out"><Icon name="minus" size={16} /></button>
           <button
             className="btn ghost sm"
             onClick={resetView}
             disabled={view.scale === 1 && view.x === 0 && view.y === 0}
             aria-label="Reset zoom"
           >
-            ⟳
+            <Icon name="refresh" size={16} />
           </button>
         </div>
       )}
@@ -601,10 +636,10 @@ export default function DrawingViewer({
         <div onPointerDown={(e) => e.stopPropagation()}>
           <button
             className="btn secondary sm no-print"
-            style={{ position: "absolute", top: 10, right: 10, zIndex: 6 }}
+            style={{ position: "absolute", top: 10, right: 10, zIndex: 6, display: "inline-flex", alignItems: "center", gap: 6 }}
             onClick={() => setShowLayers((v) => !v)}
           >
-            ▤ Layers{busy ? " …" : ""}
+            <Icon name="layers" size={15} /> Layers{busy ? " …" : ""}
           </button>
           {showLayers && (
             <div className="layers-float" style={{ top: 46 }}>

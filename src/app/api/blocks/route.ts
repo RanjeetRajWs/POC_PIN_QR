@@ -18,6 +18,12 @@ export async function POST(req: NextRequest) {
     return error("Valid site_id required");
   }
   if (typeof body.name !== "string" || !body.name.trim()) return error("Block name required");
+  // One hidden block per building (the "block" layer is an internal abstraction
+  // the user never sees). Re-running the setup wizard must reuse that block
+  // rather than mint a duplicate — otherwise the merged tree would be persisted
+  // twice and every floor/flat/barcode would be doubled.
+  const existing = listBlocks(body.site_id);
+  if (existing.length > 0) return json(existing[0]);
   const block = createBlock({
     site_id: body.site_id,
     name: body.name.trim(),

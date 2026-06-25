@@ -7,8 +7,10 @@ import { api } from "@/lib/api";
 import type { Site, SitePins, Barcode, MarkupType, MarkupWithDrawing } from "@/lib/types";
 import DrawingViewer, { type ViewerHighlight } from "@/components/DrawingViewer";
 import type { Pt } from "@/lib/floorRegions";
-import { MARKUP_META, MARKUP_TYPES } from "@/lib/markups";
+import { boxAround, flatCell, roomCellFloor, type Box } from "@/lib/regions";
+import { MARKUP_META, MARKUP_TYPES, markupColor } from "@/lib/markups";
 import MarkupModal from "@/components/MarkupModal";
+import Icon from "@/components/Icon";
 
 const NavigationBoard = dynamic(() => import("@/components/NavigationBoard"), {
   ssr: false,
@@ -34,71 +36,6 @@ interface PinEntry {
   area: string | null;
   roomName?: string;
   region?: { x0: number; y0: number; x1: number; y1: number };
-}
-
-// A clamped square box around a point — the always-available placement fallback
-// for a unit whose exact wall footprint hasn't been traced yet.
-function boxAround(x: number, y: number, r: number) {
-  return { x0: Math.max(0, x - r), y0: Math.max(0, y - r), x1: Math.min(1, x + r), y1: Math.min(1, y + r) };
-}
-
-// Flat footprint ≈ padded bounding box of the flat point + its room points.
-function flatRegion(fl: { x_norm: number; y_norm: number; rooms: { x_norm: number; y_norm: number }[] }) {
-  const pts = [{ x: fl.x_norm, y: fl.y_norm }, ...fl.rooms.map((r) => ({ x: r.x_norm, y: r.y_norm }))];
-  if (pts.length < 2) return undefined;
-  const xs = pts.map((p) => p.x);
-  const ys = pts.map((p) => p.y);
-  const padX = 0.03;
-  const padY = 0.035;
-  return {
-    x0: Math.max(0, Math.min(...xs) - padX),
-    y0: Math.max(0, Math.min(...ys) - padY),
-    x1: Math.min(1, Math.max(...xs) + padX),
-    y1: Math.min(1, Math.max(...ys) + padY),
-  };
-}
-
-interface RoomPt {
-  id: string;
-  x_norm: number;
-  y_norm: number;
-}
-/**
- * Tight constraint cell for ONE room inside its flat: start from the flat's
- * footprint, then clip by the mid-line to every sibling room (a Voronoi cell).
- * This hugs the room's own area — so a markup scoped to e.g. the kitchen can't be
- * pinned over in a bedroom — even when the exact wall polygon can't be traced.
- */
-function roomCell(
-  flat: { x_norm: number; y_norm: number; rooms: RoomPt[] },
-  roomId: string
-): { x0: number; y0: number; x1: number; y1: number } | undefined {
-  const room = flat.rooms.find((r) => r.id === roomId);
-  if (!room) return undefined;
-  const base = flatRegion(flat) ?? boxAround(room.x_norm, room.y_norm, 0.06);
-  let { x0, y0, x1, y1 } = base;
-  for (const s of flat.rooms) {
-    if (s.id === roomId) continue;
-    const dx = s.x_norm - room.x_norm;
-    const dy = s.y_norm - room.y_norm;
-    if (Math.abs(dx) >= Math.abs(dy)) {
-      const mx = (room.x_norm + s.x_norm) / 2;
-      if (dx > 0) x1 = Math.min(x1, mx);
-      else x0 = Math.max(x0, mx);
-    } else {
-      const my = (room.y_norm + s.y_norm) / 2;
-      if (dy > 0) y1 = Math.min(y1, my);
-      else y0 = Math.max(y0, my);
-    }
-  }
-  // Keep the room's own point inside with a small margin (guards against a
-  // sibling label sitting almost on top of this one collapsing the cell).
-  const pad = 0.018;
-  x0 = Math.min(x0, room.x_norm - pad);
-  x1 = Math.max(x1, room.x_norm + pad);
-  y0 = Math.min(y0, room.y_norm - pad);
-  y1 = Math.max(y1, room.y_norm + pad);
-  return { x0: Math.max(0, x0), y0: Math.max(0, y0), x1: Math.min(1, x1), y1: Math.min(1, y1) };
 }
 
 function PinsInner() {
@@ -178,8 +115,8 @@ function PinsInner() {
     return () => { cancelled = true; };
   }, [siteId, floorId]);
 
-  // Trace true footprint polygons (flat = party walls, room = + stud walls) for
-  // the current floor's barcoded units; bbox shows until these resolve.
+  // Each barcoded flat's footprint = its own A-AREA cell (seed = the flat's label
+  // point); a manual boundary, if drawn, wins. The bbox shows until these resolve.
   useEffect(() => {
     if (!floor?.drawing) {
       setPolys(new Map());
@@ -190,9 +127,11 @@ function PinsInner() {
     (async () => {
       const { extractFloorRegions } = await import("@/lib/floorRegions");
       const acc = new Map<string, Pt[] | null>();
-      const flatSeeds = floor.flats
-        .filter((fl) => coded.has(`flat:${fl.id}`))
-        .map((fl) => ({ id: `flat:${fl.id}`, x_norm: fl.x_norm, y_norm: fl.y_norm }));
+      const flatSeeds: { id: string; x_norm: number; y_norm: number }[] = [];
+      for (const fl of floor.flats.filter((f) => coded.has(`flat:${f.id}`))) {
+        if (fl.boundary) acc.set(`flat:${fl.id}`, fl.boundary);
+        else flatSeeds.push({ id: `flat:${fl.id}`, x_norm: fl.x_norm, y_norm: fl.y_norm });
+      }
       if (flatSeeds.length) (await extractFloorRegions(drawing, flatSeeds, "flat")).forEach((v, k) => acc.set(k, v));
       if (showRooms) {
         const roomSeeds = floor.flats.flatMap((fl) =>
@@ -222,7 +161,9 @@ function PinsInner() {
           flatLabel: fl.label,
           unit_type: fl.unit_type,
           area: fl.area,
-          region: flatRegion(fl),
+          // Clip the flat's footprint to its Voronoi cell among the floor's flats
+          // so the highlight/constraint never overlaps a neighbouring flat.
+          region: flatCell(fl, floor.flats),
         });
       }
       if (showRooms) {
@@ -261,6 +202,11 @@ function PinsInner() {
   const shownHighlights = selected ? allHighlights.filter((h) => h.id === selectedKey) : allHighlights;
   const floorsWithDrawing = pins?.floors.filter((f) => f.drawing) ?? [];
 
+  // Click a flat (here or from the Flat Folder) → zoom the drawing into it.
+  const focusRegion = selected
+    ? selected.region ?? boxAround(selected.x_norm, selected.y_norm, 0.13)
+    : null;
+
   // RFI/Snag/Handover markups as coloured pins, always shown over the plan.
   const markupHighlights: ViewerHighlight[] = markups.map((m) => ({
     id: `markup:${m.id}`,
@@ -268,7 +214,7 @@ function PinsInner() {
     y_norm: m.y_norm,
     label: m.heading,
     variant: "pin",
-    color: MARKUP_META[m.type].color,
+    color: markupColor(m.type, m.status),
     selected: selectedMarkup?.id === m.id,
   }));
   // A manually-placed floor pin (set in the wizard's Manual Pin mode), shown as a
@@ -280,15 +226,20 @@ function PinsInner() {
   const viewerHighlights = [...shownHighlights, ...markupHighlights, ...floorPin];
 
   // Tight bbox the pin is limited to when a unit is selected. A ROOM is bounded
-  // to its own cell within the flat (so a kitchen markup can't land in a bedroom);
-  // a FLAT to its whole footprint. The exact wall polygon (when traced) overrides
-  // this in the modal.
-  const scopeRegion = (() => {
+  // to its Voronoi cell among ALL rooms on the floor (so it can't land in a
+  // neighbouring room — or the next flat); a FLAT to its cell among the floor's
+  // flats. The exact wall polygon (when traced) overrides this in the modal.
+  const scopeRegion: Box | undefined = (() => {
     if (!floor || !selected) return undefined;
     if (selected.kind === "room" && selectedKey) {
       const roomId = selectedKey.split(/:(.+)/)[1];
       const fl = floor.flats.find((f) => f.rooms.some((r) => r.id === roomId));
-      if (fl) return roomCell(fl, roomId) ?? boxAround(selected.x_norm, selected.y_norm, 0.05);
+      const room = fl?.rooms.find((r) => r.id === roomId);
+      if (fl && room) {
+        const base = flatCell(fl, floor.flats);
+        return roomCellFloor(room, floor.flats.flatMap((f) => f.rooms), base);
+      }
+      return boxAround(selected.x_norm, selected.y_norm, 0.05);
     }
     return selected.region ?? boxAround(selected.x_norm, selected.y_norm, 0.11);
   })();
@@ -336,15 +287,15 @@ function PinsInner() {
   return (
     <>
       <div className="topbar">
-        <div className="brand">📌 Pins</div>
+        <div className="brand"><Icon name="pin" /> Pins</div>
       </div>
 
       <div className="container" style={{ maxWidth: 1200 }}>
         <div className="row no-print" style={{ marginBottom: 16, alignItems: "flex-end", gap: 14 }}>
           <div className="field" style={{ marginBottom: 0, maxWidth: 300 }}>
-            <label>Site / project</label>
+            <label>Building</label>
             <select value={siteId} onChange={(e) => { setSiteId(e.target.value); setSelectedKey(null); }}>
-              {sites.length === 0 && <option>No sites yet</option>}
+              {sites.length === 0 && <option>No buildings yet</option>}
               {sites.map((s) => (
                 <option key={s.id} value={s.id}>{s.site_name}</option>
               ))}
@@ -355,7 +306,7 @@ function PinsInner() {
             <select value={floorId} onChange={(e) => { setFloorId(e.target.value); setSelectedKey(null); }}>
               {floorsWithDrawing.length === 0 && <option>No drawings</option>}
               {floorsWithDrawing.map((f) => (
-                <option key={f.id} value={f.id}>{f.block_label} · {f.label}</option>
+                <option key={f.id} value={f.id}>{f.label}</option>
               ))}
             </select>
           </div>
@@ -370,7 +321,7 @@ function PinsInner() {
 
         {!loading && pins && (
           floorsWithDrawing.length === 0 ? (
-            <div className="card muted">No drawings with pins yet. Upload block drawings in the setup wizard.</div>
+            <div className="card muted">No drawings with pins yet. Upload the building&apos;s drawings in the setup wizard.</div>
           ) : !floor?.drawing ? (
             <div className="card muted">This floor has no drawing.</div>
           ) : (
@@ -379,6 +330,7 @@ function PinsInner() {
                 <DrawingViewer
                   drawing={floor.drawing}
                   highlights={viewerHighlights}
+                  focus={focusRegion}
                   onHighlightClick={(id) => {
                     if (id.startsWith("markup:")) {
                       setSelectedMarkup(markups.find((m) => `markup:${m.id}` === id) ?? null);
@@ -395,16 +347,16 @@ function PinsInner() {
                 {selectedMarkup ? (
                   <div className="card">
                     <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
-                      <h3 style={{ margin: 0 }}>
-                        <span style={{ color: MARKUP_META[selectedMarkup.type].color }}>{MARKUP_META[selectedMarkup.type].icon}</span>{" "}
+                      <h3 style={{ margin: 0, display: "inline-flex", alignItems: "center", gap: 6 }}>
+                        <span style={{ color: markupColor(selectedMarkup.type, selectedMarkup.status), display: "inline-flex" }}><Icon name={MARKUP_META[selectedMarkup.type].iconName} size={18} /></span>
                         {MARKUP_META[selectedMarkup.type].singular}
                       </h3>
                       <span className={`markup-status ${selectedMarkup.status}`}>{selectedMarkup.status}</span>
                     </div>
                     <p style={{ fontWeight: 600, margin: "10px 0 4px" }}>{selectedMarkup.heading}</p>
                     {(selectedMarkup.flat_label || selectedMarkup.scope_label) && (
-                      <div className="small muted">
-                        📍 {[selectedMarkup.flat_label, selectedMarkup.scope_type === "room" ? selectedMarkup.scope_label : null]
+                      <div className="small muted" style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                        <Icon name="pin" size={13} /> {[selectedMarkup.flat_label, selectedMarkup.scope_type === "room" ? selectedMarkup.scope_label : null]
                           .filter(Boolean)
                           .join(" · ") || selectedMarkup.scope_label}
                       </div>
@@ -419,7 +371,7 @@ function PinsInner() {
                     )}
                     <div className="row" style={{ gap: 8, marginTop: 12, flexWrap: "wrap" }}>
                       {selectedMarkup.status === "open" ? (
-                        <button className="btn success sm" onClick={() => toggleMarkupStatus(selectedMarkup, "closed")}>✓ Close</button>
+                        <button className="btn success sm" onClick={() => toggleMarkupStatus(selectedMarkup, "closed")}><Icon name="check" size={14} /> Close</button>
                       ) : (
                         <button className="btn secondary sm" onClick={() => toggleMarkupStatus(selectedMarkup, "open")}>Reopen</button>
                       )}
@@ -433,8 +385,7 @@ function PinsInner() {
                     {selected ? (
                       <>
                         <ul className="detail-list">
-                          <li><span className="k">Site</span><span className="v">{pins.site.site_name}</span></li>
-                          <li><span className="k">Block</span><span className="v">{floor.block_label}</span></li>
+                          <li><span className="k">Building</span><span className="v">{pins.site.site_name}</span></li>
                           <li><span className="k">Floor</span><span className="v">{floor.label}</span></li>
                           <li><span className="k">Flat</span><span className="v">{selected.flatLabel}</span></li>
                           {selected.kind === "room" && (
@@ -475,7 +426,7 @@ function PinsInner() {
                         style={{ color: MARKUP_META[t].color, borderColor: MARKUP_META[t].color }}
                         onClick={() => setCreateType(t)}
                       >
-                        <span>{MARKUP_META[t].icon}</span> {MARKUP_META[t].singular}
+                        <Icon name={MARKUP_META[t].iconName} size={16} /> {MARKUP_META[t].singular}
                       </button>
                     ))}
                   </div>
@@ -486,9 +437,21 @@ function PinsInner() {
                   )}
                 </div>
 
+                {/* Legend: which pin colour means open vs closed, per type. */}
+                <div className="markup-legend">
+                  <div className="markup-legend-title">Pin colours</div>
+                  {MARKUP_TYPES.map((t) => (
+                    <div className="markup-legend-row" key={t}>
+                      <span className="markup-legend-type">{MARKUP_META[t].singular}</span>
+                      <span className="markup-legend-swatch"><i style={{ background: markupColor(t, "open") }} /> Open</span>
+                      <span className="markup-legend-swatch"><i style={{ background: markupColor(t, "closed") }} /> Closed</span>
+                    </div>
+                  ))}
+                </div>
+
                 <div className="actions" style={{ marginTop: 12 }}>
                   <button className="btn" onClick={() => setShowNav(true)}>
-                    🧭 Find Way to Site
+                    <Icon name="compass" /> Find Way to Site
                   </button>
                 </div>
               </div>

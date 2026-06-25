@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import L from "leaflet";
 import { MapContainer, TileLayer, Marker, Polyline, useMap } from "react-leaflet";
 import { mapConfig } from "@/lib/config";
+import Icon from "@/components/Icon";
 
 // ---------------------------------------------------------------------------
 // In-app navigation board (spec §5.4 / §9.1). Shows a map with the visitor's
@@ -167,7 +168,9 @@ export default function NavigationBoard({
             borderBottom: "1px solid var(--border)",
           }}
         >
-          <strong>🧭 Navigate to {site.name}</strong>
+          <strong style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <Icon name="compass" size={16} /> Navigate to {site.name}
+          </strong>
           <button className="btn ghost sm" onClick={onClose}>
             Close
           </button>
@@ -194,8 +197,8 @@ export default function NavigationBoard({
           ) : (
             status && <div className="small muted" style={{ marginBottom: 10 }}>{status}</div>
           )}
-          <div className="small muted" style={{ marginBottom: 12 }}>
-            📍 {site.address || site.name}
+          <div className="small muted" style={{ marginBottom: 12, display: "flex", alignItems: "center", gap: 6 }}>
+            <Icon name="pin" size={14} /> {site.address || site.name}
           </div>
           <div className="row">
             <a className="btn" href={googleUrl} target="_blank" rel="noreferrer" style={{ justifyContent: "center" }}>

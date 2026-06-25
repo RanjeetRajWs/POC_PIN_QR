@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import PinPlacementModal from "@/components/PinPlacementModal";
 import PinPreviewModal, { buildPreview } from "@/components/PinPreviewModal";
 import type { ViewerDrawing, ViewerHighlight } from "@/components/DrawingViewer";
+import Icon, { type IconName } from "@/components/Icon";
 
 export interface TreeNode {
   key: string; // "type:id"
@@ -27,8 +28,10 @@ export function nodeKey(type: BarcodeTargetType, id: string) {
   return `${type}:${id}`;
 }
 
-/** Flatten the project tree into an ordered node list (site → blocks → floors →
- *  flats → rooms) with precomputed descendant sets for whole-subtree toggling. */
+/** Flatten the project tree into an ordered node list (building → floors → flats)
+ *  with precomputed descendant sets for whole-subtree toggling. The internal
+ *  "block" layer is skipped (client: building → floors), and rooms are not
+ *  barcode targets (client: one barcode per flat). */
 export function flattenTree(tree: ProjectTree): TreeNode[] {
   const nodes: TreeNode[] = [];
   const site: TreeNode = {
@@ -47,79 +50,42 @@ export function flattenTree(tree: ProjectTree): TreeNode[] {
   };
   nodes.push(site);
 
-  for (const b of tree.blocks) {
-    const block: TreeNode = {
-      key: nodeKey("block", b.id),
-      type: "block",
-      id: b.id,
-      label: b.label,
+  // Floors from every internal block hang directly under the building.
+  for (const f of tree.blocks.flatMap((b) => b.floors)) {
+    const floor: TreeNode = {
+      key: nodeKey("floor", f.id),
+      type: "floor",
+      id: f.id,
+      label: f.label || `Floor ${f.floor_no}`,
       depth: 1,
       childKeys: [],
       descendantKeys: [],
-      collapsible: true,
-      pinnable: false,
-      drawing: null,
-      x_norm: null,
-      y_norm: null,
+      collapsible: f.flats.length > 0,
+      pinnable: !!f.drawing,
+      drawing: f.drawing,
+      x_norm: f.x_norm,
+      y_norm: f.y_norm,
     };
-    nodes.push(block);
-    site.childKeys.push(block.key);
+    nodes.push(floor);
+    site.childKeys.push(floor.key);
 
-    for (const f of b.floors) {
-      const floor: TreeNode = {
-        key: nodeKey("floor", f.id),
-        type: "floor",
-        id: f.id,
-        label: f.label || `Floor ${f.floor_no}`,
+    for (const fl of f.flats) {
+      const flat: TreeNode = {
+        key: nodeKey("flat", fl.id),
+        type: "flat",
+        id: fl.id,
+        label: fl.label,
         depth: 2,
         childKeys: [],
         descendantKeys: [],
-        collapsible: f.flats.length > 0,
+        collapsible: false,
         pinnable: !!f.drawing,
         drawing: f.drawing,
-        x_norm: f.x_norm,
-        y_norm: f.y_norm,
+        x_norm: fl.x_norm,
+        y_norm: fl.y_norm,
       };
-      nodes.push(floor);
-      block.childKeys.push(floor.key);
-
-      for (const fl of f.flats) {
-        const flat: TreeNode = {
-          key: nodeKey("flat", fl.id),
-          type: "flat",
-          id: fl.id,
-          label: fl.label,
-          depth: 3,
-          childKeys: [],
-          descendantKeys: [],
-          collapsible: fl.rooms.length > 0,
-          pinnable: !!f.drawing,
-          drawing: f.drawing,
-          x_norm: fl.x_norm,
-          y_norm: fl.y_norm,
-        };
-        nodes.push(flat);
-        floor.childKeys.push(flat.key);
-
-        for (const r of fl.rooms) {
-          const room: TreeNode = {
-            key: nodeKey("room", r.id),
-            type: "room",
-            id: r.id,
-            label: r.name,
-            depth: 4,
-            childKeys: [],
-            descendantKeys: [],
-            collapsible: false,
-            pinnable: !!f.drawing,
-            drawing: f.drawing,
-            x_norm: r.x_norm,
-            y_norm: r.y_norm,
-          };
-          nodes.push(room);
-          flat.childKeys.push(room.key);
-        }
-      }
+      nodes.push(flat);
+      floor.childKeys.push(flat.key);
     }
   }
 
@@ -293,18 +259,18 @@ export default function StepSelect({
       ? nodes.filter((n) => n.pinnable && selection.has(n.key) && (n.x_norm == null || n.y_norm == null))
       : [];
   const blocked = needsPin.length > 0;
-  const typeIcon: Record<BarcodeTargetType, string> = {
-    site: "🏗️",
-    block: "🏢",
-    floor: "▦",
-    flat: "🚪",
-    room: "•",
+  const typeIcon: Record<BarcodeTargetType, IconName> = {
+    site: "building",
+    block: "building",
+    floor: "floors",
+    flat: "flat",
+    room: "room",
   };
 
   return (
     <div className="wizard-step">
       <h3 className="wizard-step-title" style={{ margin: "0 0 10px" }}>
-        4 · Select the sections to barcode
+        4 · Select the flats to barcode
       </h3>
       <div className="select-toolbar">
         <div className="pinmode-toggle" role="group" aria-label="Pin mode">
@@ -313,30 +279,32 @@ export default function StepSelect({
             onClick={() => setPinMode("manual")}
             title="Place each section's pin manually on the plan"
           >
-            📍 Manual Pin
+            <Icon name="pin" size={14} /> Manual Pin
           </button>
           <button
             className={`pinmode-btn ${pinMode === "auto" ? "active" : ""}`}
             onClick={() => setPinMode("auto")}
             title="Use the positions auto-detected from the drawing"
           >
-            ⚲ Auto Pin
+            <Icon name="target" size={14} /> Auto Pin
           </button>
         </div>
         <div className="select-toolbar-spacer" />
         <button className="btn secondary sm" onClick={() => setSelection(new Set(allKeys))}>
-          ✓ Select all
+          <Icon name="check" size={14} /> Select all
         </button>
         <button className="btn ghost sm" onClick={() => setSelection(new Set())}>
           Clear selection
         </button>
       </div>
       <p className="muted small" style={{ marginTop: 0 }}>
-        Tick any section. Ticking a block/floor/flat selects everything inside it. Each ticked
-        section gets its own barcode.{" "}
-        {pinMode === "manual"
-          ? "Manual Pin is on — click 📍 Pin on a floor / flat / room to place its pin on the plan."
-          : "Auto Pin uses positions detected from the drawing — click 👁 Preview on a row to check them, or switch to 📍 Manual Pin to place a pin yourself."}
+        Tick any flat (or a whole floor to select all its flats). Each ticked flat gets its own
+        barcode — one barcode per flat.{" "}
+        {pinMode === "manual" ? (
+          <>Manual Pin is on — click <Icon name="pin" size={13} /> Pin on a floor / flat / room to place its pin on the plan.</>
+        ) : (
+          <>Auto Pin uses positions detected from the drawing — click <Icon name="eye" size={13} /> Preview on a row to check them, or switch to <Icon name="pin" size={13} /> Manual Pin to place a pin yourself.</>
+        )}
       </p>
 
       <div className="tree">
@@ -358,13 +326,13 @@ export default function StepSelect({
                   }}
                   aria-label="Expand/collapse"
                 >
-                  {collapsed.has(n.key) ? "▸" : "▾"}
+                  {collapsed.has(n.key) ? <Icon name="chevronRight" size={14} /> : <Icon name="chevronDown" size={14} />}
                 </button>
               ) : (
                 <span className="tree-caret placeholder" />
               )}
               <TriCheckbox state={state} onChange={() => toggleNode(n)} />
-              <span className="tree-icon">{typeIcon[n.type]}</span>
+              <span className="tree-icon"><Icon name={typeIcon[n.type]} size={16} /></span>
               <span className="tree-label">{n.label}</span>
               {pinMode === "manual" && n.pinnable && selection.has(n.key) && (
                 <button
@@ -375,7 +343,7 @@ export default function StepSelect({
                   }}
                   title="Place this section's pin on the plan"
                 >
-                  📍 {n.x_norm != null && n.y_norm != null ? "Pinned" : "Pin"}
+                  <Icon name="pin" size={13} /> {n.x_norm != null && n.y_norm != null ? "Pinned" : "Pin"}
                 </button>
               )}
               {pinMode === "auto" && n.pinnable && selection.has(n.key) && (
@@ -387,7 +355,7 @@ export default function StepSelect({
                   }}
                   title="See where the auto pin landed on the plan"
                 >
-                  👁 Preview
+                  <Icon name="eye" size={13} /> Preview
                 </button>
               )}
               <span className="tree-type badge">{n.type}</span>
@@ -418,9 +386,9 @@ export default function StepSelect({
 
       {blocked && (
         <div className="banner" style={{ margin: "14px 0 0", borderColor: "rgba(234,179,8,0.5)", color: "#f1b75a" }}>
-          📍 Manual Pin: {needsPin.length} selected section{needsPin.length === 1 ? "" : "s"} still need a pin —{" "}
+          <Icon name="pin" size={14} /> Manual Pin: {needsPin.length} selected section{needsPin.length === 1 ? "" : "s"} still need a pin —{" "}
           {needsPin.slice(0, 4).map((n) => n.label).join(", ")}
-          {needsPin.length > 4 ? `, +${needsPin.length - 4} more` : ""}. Click 📍 Pin on each to place it, then continue.
+          {needsPin.length > 4 ? `, +${needsPin.length - 4} more` : ""}. Click <Icon name="pin" size={14} /> Pin on each to place it, then continue.
         </div>
       )}
 

@@ -159,16 +159,42 @@ function init(): Database.Database {
       status      TEXT NOT NULL DEFAULT 'open',  -- 'open' | 'closed'
       created_at  TEXT NOT NULL
     );
+
+    -- Site check-ins: scanning a building barcode lets anyone "check in" (site
+    -- attendance). One row per check-in.
+    CREATE TABLE IF NOT EXISTS check_ins (
+      id          TEXT PRIMARY KEY,
+      site_id     TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+      name        TEXT,
+      created_at  TEXT NOT NULL
+    );
   `);
 
   // Lightweight migrations for DBs created before a column existed.
   const cols = (table: string) =>
     (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
   const addCol = (table: string, col: string, decl: string) => {
-    if (!cols(table).includes(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${decl}`);
+    if (cols(table).includes(col)) return;
+    try {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${decl}`);
+    } catch (e) {
+      // Parallel processes (e.g. Next build workers sharing one DB file) can race
+      // to add the same column; the loser's "duplicate column" error is harmless.
+      if (!String((e as Error).message).toLowerCase().includes("duplicate column")) throw e;
+    }
   };
 
+  // A flat's manually-drawn footprint polygon (JSON [{x,y}], normalised 0..1) —
+  // the exact, admin-defined boundary used for highlights + pin constraints.
+  addCol("flats", "boundary", "TEXT");
+
   addCol("drawings", "floor_span", "INTEGER NOT NULL DEFAULT 1");
+  // Document-library fields: category (Existing/Proposed taxonomy), supersede
+  // flag, and an optional expiry date — the building's filing system.
+  addCol("drawings", "doc_group", "TEXT");          // 'existing' | 'proposed' | NULL
+  addCol("drawings", "doc_category", "TEXT");        // e.g. 'RCP Plans'
+  addCol("drawings", "superseded", "INTEGER NOT NULL DEFAULT 0");
+  addCol("drawings", "expiry_date", "TEXT");
   addCol("sites", "construction_start_date", "TEXT");
   addCol("floors", "block_id", "TEXT");
   addCol("floors", "drawing_id", "TEXT");

@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
-import type { Site, ProjectTree, BlockNode, FloorNode, FlatNode, Barcode, BarcodeTargetType } from "@/lib/types";
+import type { Site, ProjectTree, FloorNode, FlatNode, Barcode, BarcodeTargetType } from "@/lib/types";
+import Icon, { type IconName } from "@/components/Icon";
 
 interface BarcodeWithPng extends Barcode {
   pngDataUrl: string;
@@ -14,9 +15,9 @@ interface QrInfo {
   url: string | null;
 }
 
-// Drill path within an open site.
+// Drill path within an open building (the internal "block" layer is hidden —
+// a building opens straight to its floors).
 interface Path {
-  block?: BlockNode;
   floor?: FloorNode;
   flat?: FlatNode;
 }
@@ -70,20 +71,19 @@ export default function FlatFolder() {
   const qr = (type: BarcodeTargetType, id: string): QrInfo | undefined => qrMap.get(`${type}:${id}`);
 
   // ---- Breadcrumb ----
-  const crumbs: { label: string; onClick: () => void }[] = [{ label: "Sites", onClick: backToSites }];
+  const crumbs: { label: string; onClick: () => void }[] = [{ label: "Buildings", onClick: backToSites }];
   if (openSite) crumbs.push({ label: openSite.site_name, onClick: () => setPath({}) });
-  if (path.block) crumbs.push({ label: path.block.label, onClick: () => setPath({ block: path.block }) });
   if (path.floor)
     crumbs.push({
       label: path.floor.label || `Floor ${path.floor.floor_no}`,
-      onClick: () => setPath({ block: path.block, floor: path.floor }),
+      onClick: () => setPath({ floor: path.floor }),
     });
   if (path.flat) crumbs.push({ label: path.flat.label, onClick: () => {} });
 
   return (
     <>
       <div className="topbar">
-        <div className="brand">📁 Flat Folder</div>
+        <div className="brand"><Icon name="folder" /> Flat Folder</div>
       </div>
 
       <div className="container">
@@ -117,10 +117,10 @@ export default function FlatFolder() {
             <FolderCard
               key={s.id}
               qr={qr("site", s.id)}
-              icon="🏗️"
+              icon="building"
               title={s.site_name}
               sub={s.address || "No address"}
-              openLabel="Open site"
+              openLabel="Open building"
               onOpen={() => enterSite(s)}
               onThumb={() => router.push(`/pins?site=${s.id}`)}
             />
@@ -141,7 +141,7 @@ export default function FlatFolder() {
             <FolderCard
               key={r.id}
               qr={qr("room", r.id)}
-              icon="🚪"
+              icon="room"
               title={r.name}
               sub={r.area || "Room"}
               onThumb={() => router.push(`/pins?site=${openSite.id}&floor=${path.floor!.id}&sel=room:${r.id}`)}
@@ -161,7 +161,7 @@ export default function FlatFolder() {
             <FolderCard
               key={fl.id}
               qr={qr("flat", fl.id)}
-              icon="🚪"
+              icon="flat"
               title={fl.label}
               sub={`${fl.unit_type ? fl.unit_type + " · " : ""}${fl.rooms.length} rooms`}
               openLabel="Open flat"
@@ -173,42 +173,22 @@ export default function FlatFolder() {
       );
     }
 
-    // ---- Level: floors ----
-    if (path.block) {
-      const floors = path.block.floors;
-      if (floors.length === 0) return <div className="card muted">No floors in this block.</div>;
-      return (
-        <div className="grid">
-          {floors.map((f) => (
-            <FolderCard
-              key={f.id}
-              qr={qr("floor", f.id)}
-              icon="▦"
-              title={f.label || `Floor ${f.floor_no}`}
-              sub={`${f.flats.length} flats`}
-              openLabel="Open floor"
-              onOpen={() => setPath({ block: path.block, floor: f })}
-              onThumb={() => router.push(`/pins?site=${openSite.id}&floor=${f.id}`)}
-            />
-          ))}
-        </div>
-      );
-    }
-
-    // ---- Level: blocks ----
-    if (tree.blocks.length === 0) return <div className="card muted">No blocks. Add buildings in the setup wizard.</div>;
+    // ---- Level: floors (a building opens straight to its floors) ----
+    const floors = tree.blocks.flatMap((b) => b.floors);
+    if (floors.length === 0)
+      return <div className="card muted">No floors in this building. Add drawings in the setup wizard.</div>;
     return (
       <div className="grid">
-        {tree.blocks.map((b) => (
+        {floors.map((f) => (
           <FolderCard
-            key={b.id}
-            qr={qr("block", b.id)}
-            icon="🏢"
-            title={b.label}
-            sub={`${b.floors.length} floors`}
-            openLabel="Open block"
-            onOpen={() => setPath({ block: b })}
-            onThumb={() => router.push(`/pins?site=${openSite.id}&floor=${b.floors[0]?.id ?? ""}`)}
+            key={f.id}
+            qr={qr("floor", f.id)}
+            icon="floors"
+            title={f.label || `Floor ${f.floor_no}`}
+            sub={`${f.flats.length} flats`}
+            openLabel="Open floor"
+            onOpen={() => setPath({ floor: f })}
+            onThumb={() => router.push(`/pins?site=${openSite.id}&floor=${f.id}`)}
           />
         ))}
       </div>
@@ -226,7 +206,7 @@ function FolderCard({
   onThumb,
 }: {
   qr?: QrInfo;
-  icon: string;
+  icon: IconName;
   title: string;
   sub: string;
   openLabel?: string;
@@ -244,10 +224,10 @@ function FolderCard({
         {qr ? (
           <>
             <img src={qr.png} alt={title} className="folder-qr" />
-            <span className="folder-qr-hint">📌 View on drawing</span>
+            <span className="folder-qr-hint"><Icon name="pin" size={13} /> View on drawing</span>
           </>
         ) : (
-          <span className="folder-ph">{icon}<span className="folder-ph-note">View drawing</span></span>
+          <span className="folder-ph"><Icon name={icon} size={34} /><span className="folder-ph-note">View drawing</span></span>
         )}
       </div>
       <div

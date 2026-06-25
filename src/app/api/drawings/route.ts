@@ -26,6 +26,8 @@ export async function POST(req: NextRequest) {
   const pageNo = Number(form.get("page_no") ?? 1);
   const hasText = String(form.get("has_text_layer") ?? "") === "true";
   const floorSpan = Number(form.get("floor_span") ?? 1);
+  const docGroup = form.get("doc_group") ? String(form.get("doc_group")) : null;
+  const docCategory = form.get("doc_category") ? String(form.get("doc_category")) : null;
 
   if (!siteId || !getSite(siteId)) return error("Valid site_id required");
   if (!label) return error("label required");
@@ -61,6 +63,8 @@ export async function POST(req: NextRequest) {
     page_no: Number.isFinite(pageNo) ? pageNo : 1,
     has_text_layer: hasText,
     floor_span: Number.isFinite(floorSpan) ? floorSpan : 1,
+    doc_group: docGroup,
+    doc_category: docCategory,
   });
   return json(drawing, 201);
 }

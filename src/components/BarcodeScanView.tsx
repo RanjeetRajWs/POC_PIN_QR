@@ -4,23 +4,14 @@ import { useEffect, useState } from "react";
 import type { BarcodeScan, ScanFloor, ScanFlat } from "@/lib/types";
 import DrawingViewer, { type ViewerHighlight } from "@/components/DrawingViewer";
 import type { Pt } from "@/lib/floorRegions";
+import { flatCell } from "@/lib/regions";
 
-// Approximate a flat's footprint as the padded bounding box of its label point
-// and all its room points (we have no polygon geometry). Returns undefined when
-// there's only the single point (caller falls back to a fixed box).
-function flatRegion(fl: ScanFlat): ViewerHighlight["region"] | undefined {
-  const pts = [{ x: fl.x_norm, y: fl.y_norm }, ...fl.rooms.map((r) => ({ x: r.x_norm, y: r.y_norm }))];
-  if (pts.length < 2) return undefined;
-  const xs = pts.map((p) => p.x);
-  const ys = pts.map((p) => p.y);
-  const padX = 0.03;
-  const padY = 0.035;
-  return {
-    x0: Math.max(0, Math.min(...xs) - padX),
-    y0: Math.max(0, Math.min(...ys) - padY),
-    x1: Math.min(1, Math.max(...xs) + padX),
-    y1: Math.min(1, Math.max(...ys) + padY),
-  };
+// A flat's footprint, clipped to its Voronoi cell among the floor's flats so the
+// highlight never bleeds into a neighbouring flat. (The true wall-traced polygon
+// overrides this when available.)
+function flatRegion(fl: ScanFlat, allFlats: ScanFlat[]): ViewerHighlight["region"] | undefined {
+  if (fl.rooms.length === 0 && allFlats.length < 2) return undefined;
+  return flatCell(fl, allFlats);
 }
 
 const TYPE_LABEL: Record<BarcodeScan["target_type"], string> = {
@@ -41,6 +32,10 @@ function flatSub(unit_type: string | null, area: string | null): string | undefi
 export default function BarcodeScanView({ scan }: { scan: BarcodeScan }) {
   const [showRooms, setShowRooms] = useState(scan.target_type === "room");
   const [polys, setPolys] = useState<Map<string, Pt[] | null>>(new Map());
+  // Show ONE floor at a time (one PDF, not all stacked), defaulting to the floor
+  // of the scanned unit so a flat opens on its own floor.
+  const targetFloorIdx = Math.max(0, scan.floors.findIndex((f) => f.flats.some((fl) => fl.is_target)));
+  const [floorIdx, setFloorIdx] = useState(targetFloorIdx);
 
   // Trace true footprint polygons from the CAD wall layers (async; the bbox
   // shows immediately and is replaced by the polygon when ready).
@@ -50,8 +45,12 @@ export default function BarcodeScanView({ scan }: { scan: BarcodeScan }) {
       const { extractFloorRegions } = await import("@/lib/floorRegions");
       const acc = new Map<string, Pt[] | null>();
       for (const f of scan.floors) {
-        const flatSeeds = f.flats.map((fl) => ({ id: `flat:${fl.id}`, x_norm: fl.x_norm, y_norm: fl.y_norm }));
-        (await extractFloorRegions(f.drawing, flatSeeds, "flat")).forEach((v, k) => acc.set(k, v));
+        // Each flat's footprint = its own A-AREA cell (seed = the flat's label
+        // point). Flats with a manual boundary are skipped (that wins).
+        const flatSeeds = f.flats
+          .filter((fl) => !fl.boundary)
+          .map((fl) => ({ id: `flat:${fl.id}`, x_norm: fl.x_norm, y_norm: fl.y_norm }));
+        if (flatSeeds.length) (await extractFloorRegions(f.drawing, flatSeeds, "flat")).forEach((v, k) => acc.set(k, v));
         if (showRooms) {
           const roomSeeds = f.flats.flatMap((fl) => fl.rooms.map((r) => ({ id: `room:${r.id}`, x_norm: r.x_norm, y_norm: r.y_norm })));
           if (roomSeeds.length) (await extractFloorRegions(f.drawing, roomSeeds, "room")).forEach((v, k) => acc.set(k, v));
@@ -81,8 +80,8 @@ export default function BarcodeScanView({ scan }: { scan: BarcodeScan }) {
         sublabel: flatSub(fl.unit_type, fl.area),
         variant: "flat",
         selected: fl.is_target,
-        region: flatRegion(fl),
-        polygon: polys.get(`flat:${fl.id}`) ?? undefined,
+        region: flatRegion(fl, floor.flats),
+        polygon: fl.boundary ?? polys.get(`flat:${fl.id}`) ?? undefined,
       });
       if (showRooms) {
         for (const r of fl.rooms) {
@@ -102,7 +101,9 @@ export default function BarcodeScanView({ scan }: { scan: BarcodeScan }) {
     return out;
   }
 
-  const multi = scan.floors.length > 1;
+  // Zoom into the scanned flat when its floor is the one being shown.
+  const focusRegion =
+    targetFlat && floorIdx === targetFloorIdx ? flatCell(targetFlat, scan.floors[targetFloorIdx]?.flats ?? []) : null;
 
   return (
     <div className="barcode-scan">
@@ -134,17 +135,30 @@ export default function BarcodeScanView({ scan }: { scan: BarcodeScan }) {
 
       {scan.floors.length === 0 ? (
         <div className="banner">No drawing is available for this {TYPE_LABEL[scan.target_type].toLowerCase()} yet.</div>
-      ) : multi ? (
-        <div className="scan-floor-list">
-          {scan.floors.map((f, i) => (
-            <div className="scan-floor" key={`${f.drawing.file_url}-${f.drawing.page_no}-${i}`}>
-              <div className="scan-floor-title">{f.label}</div>
-              <DrawingViewer drawing={f.drawing} highlights={highlightsFor(f)} annotateAll labelMode="always" />
-            </div>
-          ))}
-        </div>
       ) : (
-        <DrawingViewer drawing={scan.floors[0].drawing} highlights={highlightsFor(scan.floors[0])} annotateAll labelMode="always" />
+        <>
+          {scan.floors.length > 1 && (
+            <div className="scan-floor-tabs no-print">
+              {scan.floors.map((f, i) => (
+                <button
+                  key={`${f.floor_id}-${i}`}
+                  className={`scan-floor-tab ${i === floorIdx ? "active" : ""}`}
+                  onClick={() => setFloorIdx(i)}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          )}
+          <DrawingViewer
+            key={floorIdx}
+            drawing={scan.floors[floorIdx].drawing}
+            highlights={highlightsFor(scan.floors[floorIdx])}
+            annotateAll
+            labelMode="always"
+            focus={focusRegion}
+          />
+        </>
       )}
     </div>
   );

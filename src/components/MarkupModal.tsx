@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import { MARKUP_META } from "@/lib/markups";
 import type { Markup, MarkupType } from "@/lib/types";
 import DrawingViewer, { type ViewerDrawing } from "@/components/DrawingViewer";
+import Icon from "@/components/Icon";
 
 function pointInPoly(x: number, y: number, poly: { x: number; y: number }[]): boolean {
   let inside = false;
@@ -68,6 +69,16 @@ export default function MarkupModal({
   const [autoPoly, setAutoPoly] = useState<{ x: number; y: number }[] | null>(seedPoly);
   const polygon = autoPoly && autoPoly.length > 2 ? autoPoly : undefined;
   const scoped = context.scope_type === "flat" || context.scope_type === "room";
+
+  // Open zoomed into the scoped flat/room so the user doesn't have to (they can
+  // still zoom/pan). Frame the traced polygon when present, else the bbox region.
+  const focusRegion = polygon
+    ? (() => {
+        const xs = polygon.map((p) => p.x);
+        const ys = polygon.map((p) => p.y);
+        return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+      })()
+    : context.region ?? null;
 
   useEffect(() => {
     if (!image) {
@@ -150,8 +161,8 @@ export default function MarkupModal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="markup-modal-head">
-          <strong>
-            <span style={{ color: meta.color }}>{meta.icon}</span> New {meta.singular}
+          <strong style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <span style={{ color: meta.color, display: "inline-flex" }}><Icon name={meta.iconName} size={18} /></span> New {meta.singular}
           </strong>
           <button className="btn ghost sm" onClick={onClose}>Close</button>
         </div>
@@ -181,10 +192,22 @@ export default function MarkupModal({
               <input
                 ref={fileRef}
                 type="file"
-                accept="image/*"
+                // Limit to the formats the server can store + browsers can show.
+                // On iOS this also makes the camera hand back JPEG instead of HEIC
+                // (which the upload would otherwise reject, losing the markup).
+                accept="image/png,image/jpeg,image/webp"
                 capture="environment"
                 style={{ display: "none" }}
-                onChange={(e) => setImage(e.target.files?.[0] ?? null)}
+                onChange={(e) => {
+                  const f = e.target.files?.[0] ?? null;
+                  if (f && !["image/png", "image/jpeg", "image/webp"].includes(f.type)) {
+                    setErr("Please use a JPG, PNG or WEBP photo.");
+                    if (fileRef.current) fileRef.current.value = "";
+                    return;
+                  }
+                  setErr("");
+                  setImage(f);
+                }}
               />
               {preview ? (
                 <div className="markup-photo">
@@ -196,16 +219,17 @@ export default function MarkupModal({
                 </div>
               ) : (
                 <button className="btn secondary" onClick={() => fileRef.current?.click()}>
-                  📷 Take / add photo
+                  <Icon name="camera" size={16} /> Take / add photo
                 </button>
               )}
             </div>
 
-            <p className="small muted" style={{ marginTop: 4 }}>
+            <p className="small muted" style={{ marginTop: 4, display: "inline-flex", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
+              <Icon name="pin" size={13} />
               {constrained
-                ? `📍 Pin limited to ${context.scope_label ?? "the selected area"} — tap inside the highlighted region.`
-                : `📍 Tap anywhere on ${context.floor_label ?? "the drawing"} to place the pin.`}
-              {point ? " ✓ placed." : ""}
+                ? `Pin limited to ${context.scope_label ?? "the selected area"} — tap inside the highlighted region.`
+                : `Tap anywhere on ${context.floor_label ?? "the drawing"} to place the pin.`}
+              {point && <span style={{ display: "inline-flex", alignItems: "center", gap: 3 }}><Icon name="check" size={13} /> placed.</span>}
             </p>
 
             {err && <div className="banner" style={{ margin: "10px 0" }}>{err}</div>}
@@ -223,6 +247,7 @@ export default function MarkupModal({
             <DrawingViewer
               drawing={drawing}
               showLayerToggle={false}
+              focus={focusRegion}
               placement={{
                 active: true,
                 color: meta.color,

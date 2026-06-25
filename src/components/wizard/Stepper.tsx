@@ -1,5 +1,7 @@
 "use client";
 
+import Icon from "@/components/Icon";
+
 export interface WizardStep {
   key: string;
   label: string;
@@ -31,9 +33,9 @@ export default function Stepper({
             disabled={locked}
             onClick={() => !locked && onGo(i)}
           >
-            <span className="step-no">{done ? "✓" : String(i + 1).padStart(2, "0")}</span>
+            <span className="step-no">{done ? <Icon name="check" size={13} /> : String(i + 1).padStart(2, "0")}</span>
             <span className="step-label">{s.label}</span>
-            {locked && <span className="step-lock">🔒</span>}
+            {locked && <span className="step-lock"><Icon name="lock" size={12} /></span>}
           </button>
         );
       })}

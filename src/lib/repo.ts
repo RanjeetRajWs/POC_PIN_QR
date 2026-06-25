@@ -66,6 +66,29 @@ export function createSite(input: {
   return site;
 }
 
+/** Update a building's editable details (rename, re-address, move pin, dates). */
+export function updateSite(
+  siteId: string,
+  patch: Partial<Pick<Site, "site_name" | "address" | "lat" | "lng" | "construction_start_date">>
+): Site | undefined {
+  const cur = getSite(siteId);
+  if (!cur) return undefined;
+  const next: Site = {
+    ...cur,
+    site_name: patch.site_name?.trim() || cur.site_name,
+    address: patch.address !== undefined ? patch.address : cur.address,
+    lat: patch.lat !== undefined ? patch.lat : cur.lat,
+    lng: patch.lng !== undefined ? patch.lng : cur.lng,
+    construction_start_date:
+      patch.construction_start_date !== undefined ? patch.construction_start_date : cur.construction_start_date,
+  };
+  db.prepare(
+    `UPDATE sites SET site_name=@site_name, address=@address, lat=@lat, lng=@lng,
+       construction_start_date=@construction_start_date WHERE id=@id`
+  ).run(next);
+  return next;
+}
+
 /* ----------------------------- Drawings ----------------------------- */
 
 export function listDrawings(siteId: string): (Drawing & { pin_count: number })[] {
@@ -104,8 +127,13 @@ export function createDrawing(input: {
   page_no?: number;
   has_text_layer?: boolean;
   floor_span?: number;
+  doc_group?: string | null;
+  doc_category?: string | null;
 }): Drawing {
-  const floorId = ensureFloor(input.site_id, input.floor_no);
+  // floor_no <= 0 is the "unassigned / document-library" sentinel: such uploads
+  // are not tied to a floor (the wizard builds floors separately), so we skip
+  // ensureFloor to avoid leaving orphan block_id=NULL floor rows behind.
+  const floorId = input.floor_no > 0 ? ensureFloor(input.site_id, input.floor_no) : null;
   const maxOrder = db
     .prepare(`SELECT COALESCE(MAX(sort_order), 0) AS m FROM drawings WHERE site_id = ?`)
     .get(input.site_id) as { m: number };
@@ -121,30 +149,35 @@ export function createDrawing(input: {
     has_text_layer: input.has_text_layer ? 1 : 0,
     sort_order: maxOrder.m + 1,
     floor_span: Math.max(1, Math.floor(input.floor_span ?? 1)),
+    doc_group: input.doc_group ?? null,
+    doc_category: input.doc_category ?? null,
+    superseded: 0,
+    expiry_date: null,
     created_at: now(),
   };
   db.prepare(
     `INSERT INTO drawings
-       (id, site_id, floor_id, label, floor_no, file_type, file_url, page_no, has_text_layer, sort_order, floor_span, created_at)
+       (id, site_id, floor_id, label, floor_no, file_type, file_url, page_no, has_text_layer, sort_order, floor_span, doc_group, doc_category, superseded, expiry_date, created_at)
      VALUES
-       (@id, @site_id, @floor_id, @label, @floor_no, @file_type, @file_url, @page_no, @has_text_layer, @sort_order, @floor_span, @created_at)`
+       (@id, @site_id, @floor_id, @label, @floor_no, @file_type, @file_url, @page_no, @has_text_layer, @sort_order, @floor_span, @doc_group, @doc_category, @superseded, @expiry_date, @created_at)`
   ).run(drawing);
   return drawing;
 }
 
 export function updateDrawing(
   drawingId: string,
-  patch: Partial<Pick<Drawing, "label" | "floor_no" | "sort_order" | "floor_span">>
+  patch: Partial<Pick<Drawing, "label" | "floor_no" | "sort_order" | "floor_span" | "doc_group" | "doc_category" | "superseded" | "expiry_date">>
 ): Drawing | undefined {
   const d = getDrawing(drawingId);
   if (!d) return undefined;
   const next = { ...d, ...patch };
   if (patch.floor_span !== undefined) next.floor_span = Math.max(1, Math.floor(patch.floor_span));
   if (patch.floor_no !== undefined && patch.floor_no !== d.floor_no) {
-    next.floor_id = ensureFloor(d.site_id, patch.floor_no);
+    next.floor_id = patch.floor_no > 0 ? ensureFloor(d.site_id, patch.floor_no) : null;
   }
   db.prepare(
-    `UPDATE drawings SET label=@label, floor_no=@floor_no, floor_id=@floor_id, sort_order=@sort_order, floor_span=@floor_span WHERE id=@id`
+    `UPDATE drawings SET label=@label, floor_no=@floor_no, floor_id=@floor_id, sort_order=@sort_order, floor_span=@floor_span,
+       doc_group=@doc_group, doc_category=@doc_category, superseded=@superseded, expiry_date=@expiry_date WHERE id=@id`
   ).run(next);
   return next;
 }
@@ -309,6 +342,25 @@ export function incrementScan(publicToken: string): void {
   db.prepare(`UPDATE qr_codes SET scan_count = scan_count + 1 WHERE public_token = ?`).run(publicToken);
 }
 
+/* ----------------------------- Check-ins ----------------------------- */
+
+// Scanning a building barcode lets anyone check in (site attendance).
+export function createCheckIn(siteId: string, name: string | null): { id: string; created_at: string; today_count: number } {
+  if (!getSite(siteId)) throw new Error("Unknown building");
+  const row = { id: id("chk"), site_id: siteId, name: name?.trim() || null, created_at: now() };
+  db.prepare(`INSERT INTO check_ins (id, site_id, name, created_at) VALUES (@id, @site_id, @name, @created_at)`).run(row);
+  return { id: row.id, created_at: row.created_at, today_count: countCheckInsToday(siteId) };
+}
+
+/** How many check-ins this building has had today (local-ish: matches ISO date). */
+export function countCheckInsToday(siteId: string): number {
+  const day = now().slice(0, 10);
+  const r = db
+    .prepare(`SELECT COUNT(*) AS n FROM check_ins WHERE site_id = ? AND substr(created_at, 1, 10) = ?`)
+    .get(siteId, day) as { n: number };
+  return r.n;
+}
+
 /* ===========================================================================
    Wizard hierarchy: Site → Block → Floor → Flat → Room  +  hierarchical
    barcodes. Drawing analysis happens client-side; the extracted tree is
@@ -366,6 +418,9 @@ export function bulkCreateBlockTree(
   if (!block) throw new Error("Block not found");
 
   const counts = { floors: 0, flats: 0, rooms: 0 };
+  // Flats are numbered sequentially across the whole building — "Flat 1", "Flat 2",
+  // … up to however many there are (client: drop the block-letter "A-101" scheme).
+  let flatSeq = 0;
   const tx = db.transaction(() => {
     // Replace any previously-extracted floors for this block (idempotent re-runs).
     db.prepare(`DELETE FROM floors WHERE block_id = ?`).run(blockId);
@@ -387,15 +442,16 @@ export function bulkCreateBlockTree(
       counts.floors++;
 
       f.flats.forEach((flat, fi) => {
+        flatSeq++;
         const flatId = id("flat");
-        const flatLabel = `${block.name}-${f.floor_no}${flat.flat_no.padStart(2, "0")}`;
+        const flatLabel = `Flat ${flatSeq}`;
         db.prepare(
           `INSERT INTO flats (id, floor_id, flat_no, label, unit_type, area, x_norm, y_norm, sort_order, created_at)
            VALUES (@id, @floor_id, @flat_no, @label, @unit_type, @area, @x_norm, @y_norm, @sort_order, @created_at)`
         ).run({
           id: flatId,
           floor_id: floorId,
-          flat_no: flat.flat_no,
+          flat_no: String(flatSeq),
           label: flatLabel,
           unit_type: flat.unit_type ?? null,
           area: flat.area ?? null,
@@ -648,9 +704,23 @@ export function deleteFloor(floorId: string): boolean {
   return true;
 }
 
+/** Parse a stored boundary JSON string into a normalised polygon (or null). */
+export function parseBoundary(s: string | null | undefined): { x: number; y: number }[] | null {
+  if (!s) return null;
+  try {
+    const arr = JSON.parse(s);
+    if (Array.isArray(arr) && arr.length >= 3 && arr.every((p) => typeof p?.x === "number" && typeof p?.y === "number")) {
+      return arr.map((p) => ({ x: p.x, y: p.y }));
+    }
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
 export function updateFlat(
   flatId: string,
-  patch: { label?: string; flat_no?: string; unit_type?: string | null; area?: string | null; x_norm?: number; y_norm?: number }
+  patch: { label?: string; flat_no?: string; unit_type?: string | null; area?: string | null; x_norm?: number; y_norm?: number; boundary?: string | null }
 ): boolean {
   const fl = db.prepare(`SELECT * FROM flats WHERE id = ?`).get(flatId) as Flat | undefined;
   if (!fl) return false;
@@ -661,9 +731,10 @@ export function updateFlat(
     area: patch.area !== undefined ? patch.area : fl.area,
     x_norm: patch.x_norm !== undefined ? patch.x_norm : fl.x_norm,
     y_norm: patch.y_norm !== undefined ? patch.y_norm : fl.y_norm,
+    boundary: patch.boundary !== undefined ? patch.boundary : fl.boundary,
     id: flatId,
   };
-  db.prepare(`UPDATE flats SET label=@label, flat_no=@flat_no, unit_type=@unit_type, area=@area, x_norm=@x_norm, y_norm=@y_norm WHERE id=@id`).run(next);
+  db.prepare(`UPDATE flats SET label=@label, flat_no=@flat_no, unit_type=@unit_type, area=@area, x_norm=@x_norm, y_norm=@y_norm, boundary=@boundary WHERE id=@id`).run(next);
   return true;
 }
 
@@ -755,6 +826,7 @@ function floorScan(f: FloorRow, targetFlatId?: string, targetRoomId?: string): S
         area: fl.area,
         x_norm: fl.x_norm!,
         y_norm: fl.y_norm!,
+        boundary: parseBoundary(fl.boundary),
         is_target: fl.id === targetFlatId,
         rooms: roomRows
           .filter((r) => r.x_norm != null && r.y_norm != null)
@@ -768,7 +840,7 @@ function floorScan(f: FloorRow, targetFlatId?: string, targetRoomId?: string): S
           })),
       };
     });
-  return { label: f.label || `Floor ${f.floor_no}`, drawing, flats };
+  return { floor_id: f.id, label: f.label || `Floor ${f.floor_no}`, drawing, flats };
 }
 
 /**
@@ -849,8 +921,8 @@ export function getSitePins(siteId: string): SitePins | undefined {
   const floors = rows.map((f) => {
     const flats = (
       db
-        .prepare(`SELECT id, label, unit_type, area, x_norm, y_norm FROM flats WHERE floor_id = ? ORDER BY sort_order ASC`)
-        .all(f.id) as { id: string; label: string; unit_type: string | null; area: string | null; x_norm: number | null; y_norm: number | null }[]
+        .prepare(`SELECT id, label, unit_type, area, x_norm, y_norm, boundary FROM flats WHERE floor_id = ? ORDER BY sort_order ASC`)
+        .all(f.id) as { id: string; label: string; unit_type: string | null; area: string | null; x_norm: number | null; y_norm: number | null; boundary: string | null }[]
     )
       .filter((fl) => fl.x_norm != null && fl.y_norm != null)
       .map((fl) => ({
@@ -860,6 +932,7 @@ export function getSitePins(siteId: string): SitePins | undefined {
         area: fl.area,
         x_norm: fl.x_norm!,
         y_norm: fl.y_norm!,
+        boundary: parseBoundary(fl.boundary),
         rooms: (
           db
             .prepare(`SELECT id, name, x_norm, y_norm FROM rooms WHERE flat_id = ? ORDER BY sort_order ASC`)
